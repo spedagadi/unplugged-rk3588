@@ -196,6 +196,24 @@ performance depends on your network and reception.
 Select section headings to expand them. On phones, scroll the tab rail if
 necessary.
 
+<details>
+<summary>Preview the mobile control webpage</summary>
+
+These are real player-mode examples, not recommended defaults or performance
+certification. Device and network details are obscured. The remote's library
+navigation is unavailable during playback; return Home to navigate the library.
+
+<img src="docs/images/mobile-remote.png" width="270" alt="Remote controls during media playback">
+<img src="docs/images/mobile-playback-audio.png" width="270" alt="Playback audio and track selection">
+<img src="docs/images/mobile-hdr-tonemap.png" width="270" alt="HDR tone-mapping controls">
+<img src="docs/images/mobile-zion-grade.png" width="270" alt="ZION grading controls">
+<img src="docs/images/mobile-output-display.png" width="270" alt="Output display modes">
+<img src="docs/images/mobile-device-live-comparison.png" width="270" alt="Device live input and renderer comparison">
+
+See the [webpage setup guide](docs/WEBPAGE-SETUP-GUIDE.md) for more views,
+including Wi-Fi, source setup, pipeline and maintenance.
+</details>
+
 ### Choose an editable preset
 
 Open **PRESET** and select an editable preset, or choose **New preset...**.

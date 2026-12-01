@@ -18,6 +18,12 @@ with the signal checks, backup and completion checklist in sections 6-8.
 > operation. Long-run stability after repeated player/VP mode switching also
 > remains under investigation.
 
+The mobile screenshots below are real examples captured during player
+playback. Device and network details are obscured. Settings and counters shown
+are not factory defaults, recommendations or zero-drop qualification results.
+In particular, post-FX enabled in an image is not the recommended starting
+baseline. Follow the instructions and performance qualifications in this guide.
+
 ## 1. Connect the device and open the webpage
 
 Before powering on, connect an **MT7612U chipset Wi-Fi dongle to the bottom
@@ -76,6 +82,12 @@ NETWORK is hidden when the device has no wireless adapter. A network change
 may disconnect the browser temporarily; reconnect using the new address rather
 than repeatedly pressing Connect.
 
+<details>
+<summary>View DEVICE &gt; NETWORK</summary>
+
+<img src="images/mobile-device-network.png" width="320" alt="Device network status and scan controls with network details obscured">
+</details>
+
 ## 2. Learn the controls and choose an editable preset
 
 | Tab | What you use it for |
@@ -105,6 +117,15 @@ preferences, not different looks to be changed by switching picture presets.
 An automatic performance lock is different from the Default lock: choosing
 another preset cannot bypass it.
 
+<details>
+<summary>View the REMOTE tab</summary>
+
+<img src="images/mobile-remote.png" width="320" alt="Remote tab during player playback">
+
+This example shows Player active, so library navigation is unavailable.
+Return Home to navigate the TV library.
+</details>
+
 ## 3. Set up the connected display
 
 Do this before starting performance tests or tuning a title.
@@ -130,6 +151,12 @@ Leave **OUTPUT > ADVANCED > Use integer refresh rates** enabled initially.
 This accommodates HDMI audio stability on this platform: for example, a
 23.976 fps file can be presented at 24 Hz. Source fps and display Hz need not
 be numerically identical.
+
+<details>
+<summary>View OUTPUT &gt; DISPLAY</summary>
+
+<img src="images/mobile-output-display.png" width="320" alt="Output display and advertised modes">
+</details>
 
 ### Configure the normal tone-mapped SDR output
 
@@ -162,6 +189,23 @@ Leave exposure, shadow, contrast, chroma and deband-detail adjustments at the
 supplied values until the basic signal path is verified. In Auto grading mode,
 the automatic system owns the grade; use Manual only for deliberate tuning.
 Leave **HDR passthrough** and **Tone curve passthrough** off during normal setup.
+
+<details>
+<summary>View HDR and ZION picture controls</summary>
+
+HDR: tone mapping, display target and post-FX:
+
+<img src="images/mobile-hdr-tonemap.png" width="320" alt="HDR tone-mapping controls">
+<img src="images/mobile-hdr-display-target.png" width="320" alt="HDR display target and transfer selection">
+<img src="images/mobile-hdr-post-fx.png" width="320" alt="HDR post-processing controls, example with enhancements enabled">
+
+ZION: grade, tone curve, Dolby Vision and chroma:
+
+<img src="images/mobile-zion-grade.png" width="320" alt="ZION grade controls">
+<img src="images/mobile-zion-tone-curve.png" width="320" alt="ZION tone curve controls">
+<img src="images/mobile-zion-dolby-vision.png" width="320" alt="ZION Dolby Vision controls">
+<img src="images/mobile-zion-chroma.png" width="320" alt="ZION chroma controls">
+</details>
 
 ## 4. Set up HDMI video processor mode
 
@@ -230,6 +274,12 @@ adjust gradually while checking faces and geometry. Retain the supplied
 centre-protection and other settings initially. Start with it off if unsure.
 It is optional in Lean and locked off in Strict Lean.
 
+<details>
+<summary>View OUTPUT &gt; NON-LINEAR STRETCH</summary>
+
+<img src="images/mobile-output-nls.png" width="320" alt="Non-linear stretch controls with NLS off">
+</details>
+
 ## 5. Set up media-player mode
 
 Select **Home** to return to the on-TV library. If a title is playing, confirm
@@ -261,6 +311,12 @@ missing artwork; it is not necessary to wipe or rebuild the library for that.
 > or rescan step. It removes sources, title records, watch progress and the
 > hidden list. The action is irreversible.
 
+<details>
+<summary>View the Add a source dialog</summary>
+
+<img src="images/mobile-playback-add-source.png" width="320" alt="Add a source dialog with SMB, NFS and Plex options">
+</details>
+
 ### Audio and subtitles
 
 1. Under **PLAYBACK > AUDIO**, set **Preferred language** and select a current
@@ -275,6 +331,12 @@ missing artwork; it is not necessary to wipe or rebuild the library for that.
    lip-sync correction is needed. Check mute and AVR volume separately.
 5. Under **SUBTITLES**, choose **Show** (Auto, Always or Never), a preferred
    language and, when needed, a current Track.
+
+<details>
+<summary>View PLAYBACK &gt; AUDIO</summary>
+
+<img src="images/mobile-playback-audio.png" width="320" alt="Playback audio controls with track chooser expanded">
+</details>
 
 Start a title using the on-TV library. During playback, the webpage exposes
 play/pause, chapter, seek and PNG capture controls. Capturing a player frame
@@ -325,6 +387,18 @@ Detecting HDR10+ does not mean its dynamic metadata is applied: the renderer
 tone-maps the PQ base. A sampled file-header check cannot certify the entire
 title. The HDMI receiver does not expose equivalent HDR10+ dynamic metadata
 or the original file's Dolby Vision profile. Unknown information stays unknown.
+
+<details>
+<summary>View DEVICE live information and pipeline</summary>
+
+The comparison example is from a Dolby Vision player session; swipe sideways
+on the actual table to see the remaining columns. The counters and pipeline
+stages shown are snapshots of that session, not a performance guarantee.
+
+<img src="images/mobile-device-live-comparison.png" width="320" alt="Live input and renderer signal comparison for a player session">
+<img src="images/mobile-device-live-statistics.png" width="320" alt="Live player statistics and system status">
+<img src="images/mobile-device-pipeline.png" width="320" alt="Pipeline stages active during a player session">
+</details>
 
 ## 7. Check smooth delivery before finishing
 
@@ -384,6 +458,13 @@ Under **DEVICE > SUPPORT**:
 - **Diagnostics > Download bundle:** collect this when requesting support.
   Bundles may include media paths and network information; share privately
   with trusted support.
+
+<details>
+<summary>View DEVICE maintenance and support</summary>
+
+<img src="images/mobile-device-maintenance.png" width="320" alt="Device maintenance controls and time zone">
+<img src="images/mobile-device-support.png" width="320" alt="Support controls for updates, diagnostics and settings backups">
+</details>
 
 ### Troubleshooting
 
