@@ -450,10 +450,6 @@ The 1.0.0 image's release-specific licence notices and corresponding source
 still need verification and provision before redistribution; this setup
 repository does not itself contain the complete image source.
 
-Commercial users and distributors are encouraged to contact
-**fossunplugged@gmail.com**. Contact is voluntary and does not limit rights
-granted by applicable licences, including commercial use under the GPL.
-
 ## Troubleshooting
 
 | Problem | What to check |
