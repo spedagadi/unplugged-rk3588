@@ -20,8 +20,62 @@ Developers can also refer to the [CM3588 image build guide](docs/BUILD.md).
 built-in PNG function. Device connection details are hidden in this public
 image. Scan the QR code on your own TV to open your device's configuration.*
 
+## CM3588 specifications
+
+### Video input and playback
+
+| Specification | Capability |
+|---|---|
+| Operating modes | HDMI video processor and media player |
+| HDMI input | External HDMI video source |
+| Tested HDMI input | 3840 x 2160, 50 fps, HDR10, 10-bit 4:2:2 |
+| HDR formats | HDR10; HDR10+ PQ base tone mapping |
+| Dolby Vision playback | Profiles 5, 7 and 8, including Profile 7 FEL/MEL |
+| Media sources | USB, SMB, NFS and Plex direct play |
+| Disc folders | BDMV folder playback |
+| Media library | On-screen movie and TV library with artwork |
+
+### Picture processing
+
+| Specification | Capability |
+|---|---|
+| Tone mapping | Unplugged tone curve; HDR to a configurable SDR display target |
+| Display target | Adjustable SDR peak brightness, output gamut and transfer |
+| Zion ML grading | Three models for gamma, highlight roll-off and shadow recovery |
+| Grading modes | Auto, Manual and Off |
+| Chroma | Chroma adjustment and selectable processing modes |
+| Post-processing | Debanding, micro-contrast and 10-bit dithering |
+| Performance profiles | Automatic HDMI processing profiles based on input resolution and frame rate |
+
+### Display, aspect ratio and subtitles
+
+| Specification | Capability |
+|---|---|
+| Display connection | HDMI output to TV, projector or AVR |
+| Renderer | 10-bit RGB processing target; actual HDMI output depends on the display and connection |
+| SDR output gamut | BT.709, BT.2020 or DCI-P3 (D65); configurable display transfer |
+| Refresh | Content-aware display refresh where supported; optional integer refresh |
+| Aspect ratio | Non-linear stretch with horizontal, vertical and split-axis controls |
+| NLS controls | Center protection, strength, curve, bar removal and crop |
+| Subtitles | Track, language and visibility selection |
+| Subtitle placement | Playback placement adapts to picture area and NLS where detected |
+
+### Audio, networking and control
+
+| Specification | Capability |
+|---|---|
+| Player audio | PCM or bitstream, depending on the connected HDMI endpoint |
+| Audio controls | Track and language selection, volume, mute and delay |
+| Network | Ethernet; Wi-Fi using an MT7612U USB adapter |
+| Remote control | Browser-based remote for phone, tablet or computer |
+| Setup | On-screen QR code; webpage-based configuration |
+| Monitoring | Live input/renderer comparison, pipeline status and performance counters |
+| Presets | Editable picture presets with automatic saving |
+| Maintenance | Settings backup and signed software-update support |
+
 ## Contents
 
+- [CM3588 specifications](#cm3588-specifications)
 - [1. What you need](#1-what-you-need)
 - [2. Connect the hardware](#2-connect-the-hardware)
 - [3. Install firmware if needed](#3-install-firmware-if-needed)
