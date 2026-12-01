@@ -18,11 +18,6 @@ with the signal checks, backup and completion checklist in sections 6-8.
 > operation. Long-run stability after repeated player/VP mode switching also
 > remains under investigation.
 
-**About the screenshots:** these illustrate a running 1.0.0 installation,
-not factory defaults or a zero-drop acceptance result. Device names, network
-identifiers, addresses and other private fields are hidden. Displayed settings
-and counters are unaltered. Some controls are below the scroll area.
-
 ## 1. Connect the device and open the webpage
 
 Before powering on, connect an **MT7612U chipset Wi-Fi dongle to the bottom
@@ -52,6 +47,11 @@ configured smart plug for remote power control.
    in your router's connected-device list.
 6. Confirm that the webpage responds and its live status updates. Bookmark it.
 
+![Unplugged Home dashboard captured directly using the built-in PNG function](images/dashboard.png)
+
+*The TV's Home/library screen. Device connection details are hidden in this
+public example; scan the QR code displayed on your own TV.*
+
 Use the webpage only on a trusted local network. Do not expose its control port
 to the Internet. If your router changes the device's address, reopen the address
 currently shown on the TV; a router DHCP reservation can keep it consistent.
@@ -75,10 +75,6 @@ Keep Ethernet connected while setting up wireless access.
 NETWORK is hidden when the device has no wireless adapter. A network change
 may disconnect the browser temporarily; reconnect using the new address rather
 than repeatedly pressing Connect.
-
-![DEVICE NETWORK showing wireless status and the Scan action](images/network-setup.png)
-
-*NETWORK before joining Wi-Fi. Private network and address fields are hidden.*
 
 ## 2. Learn the controls and choose an editable preset
 
@@ -109,11 +105,6 @@ preferences, not different looks to be changed by switching picture presets.
 An automatic performance lock is different from the Default lock: choosing
 another preset cannot bypass it.
 
-![REMOTE tab with playback and TV navigation controls](images/remote-tab.png)
-
-*REMOTE while a movie is playing. Navigation is disabled in this state;
-return to Home to browse the library.*
-
 ## 3. Set up the connected display
 
 Do this before starting performance tests or tuning a title.
@@ -134,8 +125,6 @@ qualified.
 
 The device matches refresh to the content where supported. The chosen setup
 mode and the mode actually in use during playback may therefore differ.
-
-![OUTPUT DISPLAY section showing available display modes](images/output-tab.png)
 
 Leave **OUTPUT > ADVANCED > Use integer refresh rates** enabled initially.
 This accommodates HDMI audio stability on this platform: for example, a
@@ -173,16 +162,6 @@ Leave exposure, shadow, contrast, chroma and deband-detail adjustments at the
 supplied values until the basic signal path is verified. In Auto grading mode,
 the automatic system owns the grade; use Manual only for deliberate tuning.
 Leave **HDR passthrough** and **Tone curve passthrough** off during normal setup.
-
-![HDR tone-mapping controls and SDR display brightness target](images/hdr-tab.png)
-
-*HDR > Tonemap. Use your calibrated display values rather than copying the
-example's brightness, exposure or shadow settings.*
-
-![ZION tone-curve mode and grade LUT controls](images/zion-tab.png)
-
-*ZION > TONE CURVE. Supplied settings and available controls can vary by
-firmware and active policy.*
 
 ## 4. Set up HDMI video processor mode
 
@@ -251,10 +230,6 @@ adjust gradually while checking faces and geometry. Retain the supplied
 centre-protection and other settings initially. Start with it off if unsure.
 It is optional in Lean and locked off in Strict Lean.
 
-![OUTPUT non-linear stretch controls](images/output-nls.png)
-
-*OUTPUT > NON-LINEAR STRETCH with NLS off.*
-
 ## 5. Set up media-player mode
 
 Select **Home** to return to the on-TV library. If a title is playing, confirm
@@ -316,22 +291,11 @@ playback can impose its own deband lock. Civil War BDMV P7 FEL passed a lean
 baseline with deband and MC off; both enabled together were **not** zero-drop
 qualified. Start with both off when establishing a high-load playback baseline.
 
-![PLAYBACK tab with Audio settings expanded](images/playback-tab.png)
-
-*A Bitstream preference is not proof of bitstream output: in this example
-the connected sink advertises LPCM only and actual output is PCM. Check the
-LIVE Audio out row.*
-
 ## 6. Read the Input/Renderer comparison
 
 Open **DEVICE > LIVE** while video is running. On phones, swipe the table
 sideways to see all columns; Input/Renderer labels remain pinned. The wider
 desktop view shows the comparison across the page.
-
-![DEVICE dashboard with Input and Renderer comparison rows](images/device-dashboard.png)
-
-*Example DV P7 FEL media playback tone-mapped to SDR. The visible counters
-belong to this playback session; this is not the 4K50 VP acceptance test.*
 
 | Column | What it tells you |
 |---|---|
@@ -401,10 +365,6 @@ restore power with the smart plug. Test locally that your board starts after
 a full power-off/on cycle before relying on unattended remote startup; some
 power configurations still require the physical button. Wait for shutdown to
 complete before switching the plug off, and never interrupt updates or writes.
-
-![DEVICE MAINTENANCE with reboot and shutdown actions](images/device-maintenance.png)
-
-*DEVICE > MAINTENANCE. Private name, clock and time-zone values are hidden.*
 
 Under **DEVICE > SUPPORT**:
 

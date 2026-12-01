@@ -11,14 +11,13 @@ on -> scan the TV's QR code -> configure the webpage -> test playback.
 No terminal commands are needed for normal setup.
 
 For the full control-by-control walkthrough, see the
-[illustrated webpage setup guide](docs/WEBPAGE-SETUP-GUIDE.md).
+[webpage setup guide](docs/WEBPAGE-SETUP-GUIDE.md).
 
-![DEVICE dashboard showing the Input/Renderer comparison and live telemetry](docs/images/device-dashboard.png)
+![Unplugged Home dashboard and movie library captured using the built-in PNG function](docs/images/dashboard.png)
 
-*The DEVICE dashboard compares the source signal with the renderer output.
-Screenshots show a running 1.0.0 installation, not factory defaults or a
-zero-drop acceptance result. Private device/network identifiers are hidden;
-the displayed settings and counters are unaltered.*
+*The TV's Home dashboard, captured directly at 3840x2160 using Unplugged's
+built-in PNG function. Device connection details are hidden in this public
+image. Scan the QR code on your own TV to open your device's configuration.*
 
 ## Contents
 
@@ -181,11 +180,6 @@ missing, check the chipset and designated USB port, then see Troubleshooting.
 For high-bitrate network media, prefer Ethernet when available; wireless
 performance depends on your network and reception.
 
-![DEVICE NETWORK section with Scan and connection status](docs/images/network-setup.png)
-
-*DEVICE > NETWORK. This example is not connected to Wi-Fi; private network
-and address fields are hidden.*
-
 ## 6. Configure the display and picture
 
 ### Find your way around
@@ -201,41 +195,6 @@ and address fields are hidden.*
 
 Select section headings to expand them. On phones, scroll the tab rail if
 necessary.
-
-<details>
-<summary>See the REMOTE, PLAYBACK, HDR, ZION and OUTPUT tabs</summary>
-
-### REMOTE: control the TV interface
-
-![REMOTE tab with playback and navigation controls](docs/images/remote-tab.png)
-
-Navigation buttons are disabled here because a movie is playing. Return to
-Home when you want to navigate the library.
-
-### PLAYBACK: audio, subtitles and media sources
-
-![PLAYBACK tab with the Audio section expanded](docs/images/playback-tab.png)
-
-The selected Bitstream preference is not proof of compressed audio output;
-the example's status reports PCM because that sink advertises LPCM only.
-
-### HDR: tone mapping and display target
-
-![HDR tab with tone mapping and SDR display brightness controls](docs/images/hdr-tab.png)
-
-### ZION: grading and tone-curve controls
-
-![ZION tab with tone-curve mode and LUT controls](docs/images/zion-tab.png)
-
-### OUTPUT: display configuration
-
-![OUTPUT tab with display mode selection](docs/images/output-tab.png)
-
-### OUTPUT: optional non-linear stretch
-
-![OUTPUT tab with non-linear stretch controls](docs/images/output-nls.png)
-
-</details>
 
 ### Choose an editable preset
 
@@ -407,8 +366,6 @@ routine hard power cuts as a substitute for shutdown**.
 3. Allow shutdown to complete before turning the smart plug off. A disconnected
    webpage by itself is not proof that shutdown has finished; establish the
    normal shutdown behaviour locally during initial setup.
-
-![DEVICE MAINTENANCE section with reboot and shutdown actions](docs/images/device-maintenance.png)
 
 Never cut power while flashing, updating or writing settings/media.
 
