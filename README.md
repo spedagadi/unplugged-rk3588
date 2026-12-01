@@ -31,6 +31,7 @@ image. Scan the QR code on your own TV to open your device's configuration.*
 - [8. Check the input and renderer signals](#8-check-the-input-and-renderer-signals)
 - [9. Use the smart plug and shut down safely](#9-use-the-smart-plug-and-shut-down-safely)
 - [10. Back up, update and get help](#10-back-up-update-and-get-help)
+- [Licensing and credits](#licensing-and-credits)
 - [Troubleshooting](#troubleshooting)
 - [Setup checklist](#setup-checklist)
 
@@ -422,6 +423,36 @@ Under **DEVICE > SUPPORT**:
 
 Customer images may have **SSH disabled**. Normal setup uses the webpage and
 local display; SSH access is not required.
+
+## Licensing and credits
+
+Unplugged is a community project, provided without commercial support.
+Original Unplugged application code and Zion models in the current source
+tree, where the project controls the rights, are licensed under
+**[GPL-3.0-only](docs/GPL-3.0.txt)**. Earlier licence grants remain valid. Image components and
+third-party material retain their own licences; no single licence covers the
+entire image.
+
+| Credits | Licence or terms |
+|---|---|
+| MPC-BE contributors | GPL-3.0-or-later notices on incorporated tone/feature code |
+| mpv contributors | Upstream GPL-2.0-or-later; the patched player links the renderer |
+| FFmpeg and ffmpeg-rockchip contributors | The tested 1.0.0 SDK identifies its FFmpeg library as GPL-3.0-or-later |
+| libplacebo contributors | LGPL-2.1-or-later |
+| Linux, Rockchip and FriendlyElec contributors | Linux kernel GPL-2.0; other components have their own terms |
+| Shiandow and igv, KrigBilateral | LGPL-3.0-or-later |
+| Project Nayuki, QR Code generator | MIT |
+| Inter Project Authors | SIL Open Font License 1.1 |
+
+These are selected credits, not a complete list of image components.
+
+The 1.0.0 image's release-specific licence notices and corresponding source
+still need verification and provision before redistribution; this setup
+repository does not itself contain the complete image source.
+
+Commercial users and distributors are encouraged to contact
+**fossunplugged@gmail.com**. Contact is voluntary and does not limit rights
+granted by applicable licences, including commercial use under the GPL.
 
 ## Troubleshooting
 
