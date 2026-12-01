@@ -1,0 +1,15 @@
+[Unit]
+Description=Recover a wedged RTL8821CU Wi-Fi adapter
+# The stick can wedge while the link still answers ICMP (2026-11-26): the board
+# was healthy but SSH and the web page got nothing until a replug. This runs
+# locally, so it does not need the network it is recovering.
+After=network.target NetworkManager.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/unplugged-wifi-watchdog
+Restart=always
+RestartSec=15
+
+[Install]
+WantedBy=multi-user.target

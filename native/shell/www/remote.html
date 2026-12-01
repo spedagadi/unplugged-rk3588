@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#0E0E10">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Unplugged · Remote</title>
+<style>
+:root{
+  --bg:#08080A; --panel:#0E0E10; --panel2:#1B1B1F; --border:#26262B;
+  --accent:#E8551F; --accent2:#FF8A4C; --text:#F2F2F2; --mid:#8A8A90;
+  --lo:#5A5A5A; --good:#4CAF50;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{
+  margin:0;background:radial-gradient(120% 90% at 50% 0%,#16161B 0%,var(--bg) 60%);
+  color:var(--text);font:14px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+  display:flex;justify-content:center;padding:12px;touch-action:manipulation;
+  user-select:none;-webkit-user-select:none;
+}
+.wrap{width:520px;max-width:100%;display:flex;flex-direction:column;gap:10px}
+.top{display:flex;align-items:center;gap:10px;padding:8px 12px;
+  background:var(--panel);border:1px solid var(--border);border-radius:12px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--good);
+  box-shadow:0 0 8px rgba(76,175,80,.5);flex:0 0 auto}
+.dot.off{background:#7A2A26;box-shadow:none}
+.status{flex:1 1 auto;min-width:0}
+.status .now{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.status .sub{font-size:10.5px;color:var(--mid);letter-spacing:.3px;
+  font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pad{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:4px}
+.pad button{height:74px;font-size:22px}
+button{
+  border:1px solid var(--border);border-radius:12px;background:var(--panel2);
+  color:var(--text);font:600 15px/1 inherit;cursor:pointer;
+  display:flex;align-items:center;justify-content:center;flex-direction:column;gap:3px;
+  padding:6px;transition:background .08s,transform .05s;min-width:0
+}
+button:active{background:var(--accent);border-color:var(--accent);color:#fff;
+  transform:scale(.97)}
+button .k{font-size:10px;font-weight:600;letter-spacing:.6px;color:var(--mid)}
+button:active .k{color:#fff}
+.ok{background:#241A16;border-color:#4A2A1C;color:var(--accent2);font-size:20px}
+.ok:active{background:var(--accent);color:#fff}
+.row{display:grid;gap:8px}
+.r3{grid-template-columns:repeat(3,1fr)}
+.r5{grid-template-columns:repeat(5,1fr)}
+.r2{grid-template-columns:repeat(2,1fr)}
+.media button{height:52px}
+.small button{height:44px;font-size:12px}
+.vol{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+.vol button{height:52px}
+.tt{font-size:11px;letter-spacing:1.4px;color:var(--lo);font-weight:700;
+  text-transform:uppercase;padding:2px 4px}
+.hint{font-size:10px;color:var(--lo);text-align:center;letter-spacing:.4px;
+  padding:4px 2px 10px}
+/* snapshot viewer */
+.snapview{position:fixed;inset:0;background:rgba(0,0,0,.9);display:flex;
+  align-items:center;justify-content:center;padding:16px;z-index:30}
+.snapcard{max-width:min(96vw,1200px);max-height:92vh;display:flex;
+  flex-direction:column;gap:8px;background:var(--panel);border:1px solid var(--border);
+  border-radius:12px;padding:10px}
+.snapcard img{display:block;max-width:calc(min(96vw,1200px) - 22px);
+  max-height:calc(92vh - 70px);width:auto;height:auto;border-radius:6px;background:#000}
+.snapbar{display:flex;justify-content:flex-end;gap:8px}
+.snapbar a,.snapbar button{color:var(--accent2);background:none;border:0;
+  font:inherit;padding:8px 10px;text-decoration:none;cursor:pointer}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <i class="dot" id="dot"></i>
+    <div class="status">
+      <div class="now" id="now">Connecting…</div>
+      <div class="sub" id="sub">—</div>
+    </div>
+  </div>
+
+  <div class="tt">Navigate the library on the TV</div>
+  <div class="pad">
+    <span></span>
+    <button data-act="up">▲<span class="k">UP</span></button>
+    <span></span>
+    <button data-act="left">◀<span class="k">LEFT</span></button>
+    <button class="ok" data-act="ok">OK</button>
+    <button data-act="right">▶<span class="k">RIGHT</span></button>
+    <span></span>
+    <button data-act="down">▼<span class="k">DOWN</span></button>
+    <span></span>
+  </div>
+
+  <div class="row r3 small">
+    <button data-act="back">◀ Back<span class="k">ESC</span></button>
+    <button data-act="home">⌂ Home<span class="k">TOP</span></button>
+    <span></span>
+  </div>
+
+  <div class="tt">Playback</div>
+  <div class="row r5 media">
+    <button data-act="chapter_prev" data-hold="1">⏮<span class="k">CH−</span></button>
+    <button data-act="seek_back" data-hold="1">⏪<span class="k">−10s</span></button>
+    <button data-act="play_pause" id="pp">⏯<span class="k">PLAY</span></button>
+    <button data-act="seek_fwd" data-hold="1">⏩<span class="k">+10s</span></button>
+    <button data-act="chapter_next" data-hold="1">⏭<span class="k">CH+</span></button>
+  </div>
+
+  <div class="row r3 small">
+    <button data-act="vol_down" data-hold="1">−<span class="k">VOL</span></button>
+    <button data-act="mute">🔇<span class="k">MUTE</span></button>
+    <button data-act="vol_up" data-hold="1">＋<span class="k">VOL</span></button>
+  </div>
+
+  <div class="row r3 small">
+    <button data-act="stop">■<span class="k">STOP</span></button>
+    <button data-act="snapshot" id="snap">⤓<span class="k">PNG</span></button>
+    <button data-act="movies">▤<span class="k">MOVIES</span></button>
+  </div>
+  <div class="row r2 small">
+    <button data-act="shows">▥<span class="k">TV SHOWS</span></button>
+    <button data-act="folders">▣<span class="k">FOLDERS</span></button>
+  </div>
+  <div class="hint">Titles stay on the TV. This page only sends remote keys.</div>
+</div>
+
+<div class="snapview" id="snapview" hidden>
+  <div class="snapcard">
+    <img id="snapimg" alt="Saved frame">
+    <div class="snapbar">
+      <a id="snapdl" download="unplugged.png" target="_blank" rel="noopener">Download PNG</a>
+      <button id="snapclose">Close</button>
+    </div>
+  </div>
+</div>
+
+<script>
+"use strict";
+const $ = (s) => document.querySelector(s);
+const BASE = "";
+
+function fmt(s){
+  s = Math.max(0, Math.floor(Number(s) || 0));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+  return (h ? h + ":" + String(m).padStart(2,"0") : String(m)) + ":" +
+         String(s % 60).padStart(2,"0");
+}
+
+async function act(name){
+  try{
+    const r = await (await fetch(BASE + "/remote?action=" + encodeURIComponent(name),
+                                 {method:"POST"})).json();
+    if (!r.ok) flash("Player did not take " + name, true);
+    return r;
+  }catch(e){
+    flash("No link to the board", true);
+    return {ok:false};
+  }
+}
+
+let toastT = 0;
+function flash(text, err){
+  $("#sub").textContent = text;
+  clearTimeout(toastT);
+  toastT = setTimeout(poll, err ? 4000 : 1200);
+}
+
+const HOLD = new Set(["seek_back","seek_fwd","vol_up","vol_down",
+                      "chapter_prev","chapter_next"]);
+let holdTimer = null;
+for (const b of document.querySelectorAll("[data-act]")){
+  const name = b.dataset.act;
+  b.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    act(name);
+    if (b.dataset.hold && HOLD.has(name)){
+      clearInterval(holdTimer);
+      let n = 0;
+      holdTimer = setInterval(() => {
+        if (++n > 2) act(name);          // ~250 ms, skip the double-press
+      }, 250);
+    }
+  });
+  const stop = () => { clearInterval(holdTimer); holdTimer = null; };
+  b.addEventListener("pointerup", stop);
+  b.addEventListener("pointerleave", stop);
+  b.addEventListener("pointercancel", stop);
+}
+
+async function snapshot(){
+  $("#sub").textContent = "Saving frame…";
+  const r = await act("snapshot");
+  if (!r.ok){ flash("Snapshot failed", true); return; }
+  // mpv writes the file after the button press; retry while it lands.
+  const base = "/snapshot.png?t=" + Date.now();
+  let tries = 0;
+  const show = () => {
+    const url = base + "&r=" + Date.now();
+    $("#snapimg").src = url;
+    $("#snapdl").href = url;
+    $("#snapview").hidden = false;
+  };
+  $("#snapimg").onerror = () => {
+    if (tries++ < 10) setTimeout(show, 400);
+  };
+  setTimeout(show, 400);
+}
+$("#snap").addEventListener("click", snapshot);
+$("#snapclose").onclick = () => { $("#snapview").hidden = true; };
+$("#snapview").onclick = (e) => { if (e.target.id === "snapview") $("#snapview").hidden = true; };
+
+async function poll(){
+  try{
+    const s = await (await fetch(BASE + "/state", {cache:"no-store"})).json();
+    $("#dot").classList.remove("off");
+    const title = s.title || s.selected || "Library";
+    $("#now").textContent = title;
+    const playing = s.playing;
+    const pos = Number(s.pos) || 0, dur = Number(s.dur) || 0;
+    let sub = playing
+      ? (s.paused ? "Paused" : "Playing") + " · " + fmt(pos) + " / " + fmt(dur)
+      : "Library · " + (s.selected ? "selected" : "browsing");
+    $("#sub").textContent = sub;
+    $("#pp").innerHTML = (s.paused ? "▶" : "❚❚") + '<span class="k">PLAY</span>';
+  }catch(e){
+    $("#dot").classList.add("off");
+    $("#sub").textContent = "No link to the board";
+  }
+}
+poll();
+setInterval(poll, 1000);
+</script>
+</body>
+</html>

@@ -1,0 +1,87 @@
+diff --git a/src/renderer.c b/src/renderer.c
+index d9bc5e09..3121fcf6 100644
+--- a/src/renderer.c
++++ b/src/renderer.c
+@@ -807,6 +807,16 @@ static void dispatch_sampler(struct pass_state *pass, pl_shader sh,
+ 
+ done:
+     if (!ok) {
++        // Integer planes (10-bit on GLES, which has no 16-bit UNORM)
++        // cannot be linearly filtered by the GPU. A manual bilinear is
++        // the closest match to the hardware filter the oracle uses, and
++        // it must NOT poison the frame: PL_RENDER_ERR_SAMPLING makes
++        // every later pass fall back to direct sampling too, which
++        // silently downgraded the main image's lanczos scaling.
++        if (src->tex && src->tex->params.format->type == PL_FMT_UINT &&
++            pl_shader_sample_bilinear_manual(sh, src))
++            return;
++
+         PL_ERR(rr, "Failed dispatching scaler.. disabling");
+         rr->errors |= PL_RENDER_ERR_SAMPLING;
+         goto fallback;
+diff --git a/src/shaders.h b/src/shaders.h
+index 29e4d088..34fa697b 100644
+--- a/src/shaders.h
++++ b/src/shaders.h
+@@ -198,6 +198,11 @@ ident_t sh_attr_vec2(pl_shader sh, const char *name, const pl_rect2df *rc);
+ //
+ // Note that for e.g. compute shaders, the vec2 out_pos might be a macro that
+ // expands to an expensive computation, and should be cached by the user.
++// Manual bilinear for textures without PL_FMT_CAP_LINEAR (integer planes).
++struct pl_sample_src;
++bool pl_shader_sample_bilinear_manual(pl_shader sh,
++                                      const struct pl_sample_src *src);
++
+ ident_t sh_bind(pl_shader sh, pl_tex tex,
+                 enum pl_tex_address_mode address_mode,
+                 enum pl_tex_sample_mode sample_mode,
+diff --git a/src/shaders/sampling.c b/src/shaders/sampling.c
+index d761c566..772ab997 100644
+--- a/src/shaders/sampling.c
++++ b/src/shaders/sampling.c
+@@ -287,6 +287,45 @@ bool pl_shader_sample_direct(pl_shader sh, const struct pl_sample_src *src)
+     return true;
+ }
+ 
++// MANUAL BILINEAR for textures the GPU cannot sample linearly.
++//
++// Integer formats (10-bit planes on GLES, which has no R16/RG16 UNORM) are
++// uploaded as r16u/rg16u, whose PL_FMT_CAP_LINEAR is absent. A scaler that
++// needs hardware linear filtering then fails to dispatch and the renderer
++// falls back to nearest, which on the Dolby Vision enhancement layer means a
++// 2x upscale with 2x2 blocks. Four texelFetch taps reproduce a bilinear fetch
++// exactly; setup_src has already folded the integer normalisation into `scale`.
++bool pl_shader_sample_bilinear_manual(pl_shader sh,
++                                      const struct pl_sample_src *src)
++{
++    float scale;
++    ident_t tex, pos;
++    if (!setup_src(sh, src, &tex, &pos, NULL, NULL, NULL, NULL, &scale, true,
++                   NEAREST))
++        return false;
++
++    sh_describe(sh, "bilinear (manual, integer source)");
++    // NOTE: `$` is a MACRO (shaders.h:34) expanding to the ident format
++    // string "_%hx". It must sit OUTSIDE the string literals, exactly as the
++    // other samplers in this file write it; placing it inside quotes emits a
++    // literal '$' into the GLSL and the shader silently fails to compile.
++    GLSL("// pl_shader_sample_bilinear_manual                          \n"
++         "vec2  _bsz = vec2(textureSize(" $ ", 0));                  \n"
++         "vec2  _bc  = " $ " * _bsz - vec2(0.5);                     \n"
++         "vec2  _bi  = floor(_bc);                                   \n"
++         "vec2  _bf  = _bc - _bi;                                    \n"
++         "ivec2 _b0  = ivec2(clamp(_bi, vec2(0.0), _bsz - 1.0));     \n"
++         "ivec2 _b1  = ivec2(clamp(_bi + 1.0, vec2(0.0), _bsz - 1.0));\n"
++         "vec4  _b00 = vec4(texelFetch(" $ ", ivec2(_b0.x, _b0.y), 0));\n"
++         "vec4  _b10 = vec4(texelFetch(" $ ", ivec2(_b1.x, _b0.y), 0));\n"
++         "vec4  _b01 = vec4(texelFetch(" $ ", ivec2(_b0.x, _b1.y), 0));\n"
++         "vec4  _b11 = vec4(texelFetch(" $ ", ivec2(_b1.x, _b1.y), 0));\n"
++         "vec4 color = mix(mix(_b00, _b10, _bf.x),                   \n"
++         "                mix(_b01, _b11, _bf.x), _bf.y) * " $ ";    \n",
++         tex, pos, tex, tex, tex, tex, SH_FLOAT(scale));
++    return true;
++}
++
+ bool pl_shader_sample_nearest(pl_shader sh, const struct pl_sample_src *src)
+ {
+     float scale;

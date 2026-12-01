@@ -1,0 +1,127 @@
+diff --git a/libavutil/hwcontext_rkmpp.c b/libavutil/hwcontext_rkmpp.c
+index d62f67e..ae4b749 100644
+--- a/libavutil/hwcontext_rkmpp.c
++++ b/libavutil/hwcontext_rkmpp.c
+@@ -37,6 +37,7 @@
+ #include "hwcontext_internal.h"
+ #include "imgutils.h"
+ #include "mem.h"
++#include "intreadwrite.h"
+
+ static const struct {
+     enum AVPixelFormat pixfmt;
+@@ -480,18 +481,66 @@ fail:
+     return err;
+ }
+
++/*
++ * NV15 / NV20 store 10-bit samples packed back to back: four samples live in
++ * five bytes.  P010 stores the same samples in 16-bit words, MSB aligned.
++ * Unpack one packed row into one P010 row.
++ */
++static void nv15_row_to_p010(uint16_t *dst, const uint8_t *src,
++                             int nb_samples, int row_bytes)
++{
++    int i = 0;
++
++    /* Four samples at a time: 40 bits == 5 bytes, so read 6 and use 5. */
++    for (; i + 4 <= nb_samples && (i * 10) / 8 + 6 <= row_bytes; i += 4) {
++        const uint8_t *p = src + (i * 10) / 8;
++        uint64_t v = (uint64_t)AV_RL32(p) | ((uint64_t)AV_RL16(p + 4) << 32);
++
++        dst[i + 0] = (uint16_t)(((v      ) & 0x3FF) << 6);
++        dst[i + 1] = (uint16_t)(((v >> 10) & 0x3FF) << 6);
++        dst[i + 2] = (uint16_t)(((v >> 20) & 0x3FF) << 6);
++        dst[i + 3] = (uint16_t)(((v >> 30) & 0x3FF) << 6);
++    }
++
++    for (; i < nb_samples; i++) {
++        int off   = (i * 10) / 8;
++        int shift = (i * 10) & 7;
++        uint32_t v = (AV_RL16(src + off) >> shift) |
++                     ((uint32_t)AV_RL16(src + off + 1) << (8 - shift));
++
++        dst[i] = (uint16_t)((v & 0x3FF) << 6);
++    }
++}
++
++static void nv15_plane_to_p010(uint8_t *dst, int dst_linesize,
++                               const uint8_t *src, int src_linesize,
++                               int width, int height)
++{
++    for (int y = 0; y < height; y++)
++        nv15_row_to_p010((uint16_t *)(dst + (ptrdiff_t)y * dst_linesize),
++                         src + (ptrdiff_t)y * src_linesize, width, src_linesize);
++}
++
+ static int rkmpp_transfer_get_formats(AVHWFramesContext *ctx,
+                                       enum AVHWFrameTransferDirection dir,
+                                       enum AVPixelFormat **formats)
+ {
+     enum AVPixelFormat *pix_fmts;
++    int n;
+
+-    pix_fmts = av_malloc_array(2, sizeof(*pix_fmts));
++    pix_fmts = av_malloc_array(3, sizeof(*pix_fmts));
+     if (!pix_fmts)
+         return AVERROR(ENOMEM);
+
+-    pix_fmts[0] = ctx->sw_format;
+-    pix_fmts[1] = AV_PIX_FMT_NONE;
++    n = 0;
++    /* Prefer P010: it is the 16-bit-container layout every consumer
++     * understands, and it is what nv15_plane_to_p010() converts to. */
++    if (dir == AV_HWFRAME_TRANSFER_DIRECTION_FROM &&
++        (ctx->sw_format == AV_PIX_FMT_NV15 || ctx->sw_format == AV_PIX_FMT_NV20))
++        pix_fmts[n++] = AV_PIX_FMT_P010;
++
++    pix_fmts[n++] = ctx->sw_format;
++    pix_fmts[n++] = AV_PIX_FMT_NONE;
+
+     *formats = pix_fmts;
+     return 0;
+@@ -501,15 +550,21 @@ static int rkmpp_transfer_data_from(AVHWFramesContext *hwfc,
+                                     AVFrame *dst, const AVFrame *src)
+ {
+     AVFrame *map;
+-    int err;
++    int err, convert;
+
+     if (dst->width > hwfc->width || dst->height > hwfc->height)
+         return AVERROR(EINVAL);
+
++    convert = dst->format == AV_PIX_FMT_P010 &&
++              (hwfc->sw_format == AV_PIX_FMT_NV15 ||
++               hwfc->sw_format == AV_PIX_FMT_NV20);
++
+     map = av_frame_alloc();
+     if (!map)
+         return AVERROR(ENOMEM);
+-    map->format = dst->format;
++    /* Label the mapping with the frame's real layout, not the requested one;
++     * rkmpp_map_frame() takes the pitch straight from the DRM descriptor. */
++    map->format = convert ? hwfc->sw_format : dst->format;
+
+     err = rkmpp_map_frame(hwfc, map, src, AV_HWFRAME_MAP_READ);
+     if (err)
+@@ -518,7 +573,17 @@ static int rkmpp_transfer_data_from(AVHWFramesContext *hwfc,
+     map->width  = dst->width;
+     map->height = dst->height;
+
+-    err = av_frame_copy(dst, map);
++    if (convert) {
++        nv15_plane_to_p010(dst->data[0], dst->linesize[0],
++                           map->data[0], map->linesize[0],
++                           dst->width, dst->height);
++        nv15_plane_to_p010(dst->data[1], dst->linesize[1],
++                           map->data[1], map->linesize[1],
++                           dst->width, FFALIGN(dst->height, 2) / 2);
++        err = 0;
++    } else {
++        err = av_frame_copy(dst, map);
++    }
+     if (err)
+         goto fail;
+
+--
+2.43.0

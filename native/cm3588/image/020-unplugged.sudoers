@@ -1,0 +1,30 @@
+# The Unplugged shell runs as pi on an appliance with no interactive terminal.
+# These are the ONLY privileged calls the runtime makes; everything else runs
+# unprivileged. Keep this list in step with the scripts:
+#
+#   wifi_ctl.sh / wifi_revert.sh  -> nmcli (NetworkManager's polkit policy has
+#                                    no agent on this box, so activation is
+#                                    authorised here instead — not by weakening
+#                                    polkit)
+#   settings_backup.sh            -> systemctl restart after a restore
+#   diag_bundle.sh                -> dmesg and the two DRM debugfs reads
+#   the Device page               -> unplugged-set-timezone (validated wrapper)
+#
+# Deliberately not granted: a general shell, editors, package management, or
+# `systemctl` beyond that one restart.
+pi ALL=(root) NOPASSWD: /usr/bin/nmcli
+pi ALL=(root) NOPASSWD: /usr/bin/systemctl restart unplugged.service
+pi ALL=(root) NOPASSWD: /usr/bin/dmesg
+# The time-zone change goes through a root-owned wrapper that validates the
+# name against /usr/share/zoneinfo, never through timedatectl directly.
+pi ALL=(root) NOPASSWD: /usr/local/sbin/unplugged-set-timezone
+# Power: exactly these two verbs, from the Device page.
+pi ALL=(root) NOPASSWD: /usr/local/sbin/unplugged-power
+# Applying the network-source configuration (SMB/NFS) is a root unit restart.
+pi ALL=(root) NOPASSWD: /usr/bin/systemctl restart unplugged-sources.service
+pi ALL=(root) NOPASSWD: /usr/bin/cat /sys/kernel/debug/dri/0/summary
+pi ALL=(root) NOPASSWD: /usr/bin/cat /sys/kernel/debug/dri/0/framebuffer
+# Applying a SIGNED app update. The helper verifies the manifest signature and
+# the artifact hash itself; this rule only lets the shell start it. It runs in
+# its own unit so the service restart it performs cannot kill it.
+pi ALL=(root) NOPASSWD: /usr/bin/systemctl start unplugged-update.service

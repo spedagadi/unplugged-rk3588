@@ -1,0 +1,14 @@
+[Unit]
+Description=Mount USB media volume %i
+# Tie the unit's life to the device: when the device goes away the unit stops,
+# and ExecStop unmounts it. That is the whole hotplug contract.
+BindsTo=dev-%i.device
+After=dev-%i.device
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/unplugged-usb-mount /dev/%i
+ExecStop=/usr/local/sbin/unplugged-usb-umount /dev/%i
+# A big NTFS volume can take a few seconds to come up; do not give up on it.
+TimeoutStartSec=120

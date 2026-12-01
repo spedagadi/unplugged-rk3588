@@ -1,0 +1,13 @@
+# RTL8821CU / RTL8188GU-class zero-CD dongles.
+#
+# These sticks enumerate as 0bda:1a2b, a fake CD-ROM carrying Windows drivers,
+# and only become a network adapter after they are told to switch. The standard
+# tool is usb_modeswitch; the "eject the fake CD" message (-K) is what this
+# family answers. After the switch the device re-enumerates as 0bda:c820 and
+# the 8821cu module's USB alias binds by itself.
+#
+# No dispatcher/tcl: this calls the binary directly, so it works on an image
+# with no usb-modeswitch-data package installed.
+ACTION=="add", SUBSYSTEM=="usb", \
+    ATTR{idVendor}=="0bda", ATTR{idProduct}=="1a2b", \
+    RUN+="/usr/sbin/usb_modeswitch -v 0bda -p 1a2b -K"

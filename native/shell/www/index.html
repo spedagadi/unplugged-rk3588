@@ -1,0 +1,3552 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#0E0E10">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Unplugged · Picture</title>
+<style>
+/* The same tokens as the Windows shell (native/shell/UI-SPEC.md §3.1) and the
+   same rail geometry: 80px icon rail + 440px content column, 40px rows,
+   accordion sections, ACCENT chevrons. Nothing here invents a colour. */
+:root{
+  --panel:#0E0E10; --panel2:#232327; --active:#1E1E20; --border:#242428;
+  --accent:#E8551F; --accent2:#FF8A4C; --text:#F2F2F2; --mid:#8A8A90;
+  --lo:#5A5A5A; --off:#2A2A2E; --groove:#2E2E30; --val:#E0E0E0;
+  --good:#4CAF50;
+}
+/* ZOOM IS NOT A GESTURE HERE. Added to the home screen the page is a
+   controller: a quick second tap on the remote pad (double-tap), or a
+   rubber-band at the end of a scrolled list, was being read as "zoom in" and
+   left the panel enlarged. touch-action:manipulation removes double-tap zoom
+   everywhere (the seek strip overrides it with none, which it needs to drag),
+   overscroll-behavior stops the bounce, and text-size-adjust pins the text
+   scale so rotation cannot inflate it. Inputs stay >= 16 px on phones: iOS
+   zooms into a focused field whose text is smaller than that. */
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;
+  touch-action:manipulation}
+/* A class that sets display (the transport bar, the snapshot overlay) beats the
+   UA's [hidden]{display:none} on specificity, which made the overlay open on
+   load. Hidden must win, always. */
+[hidden]{display:none!important}
+html,body{height:100%;
+  -webkit-text-size-adjust:100%;text-size-adjust:100%}
+body{
+  margin:0;color:var(--text);
+  font:13px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Inter,system-ui,sans-serif;
+  background:#08080A;
+  background:radial-gradient(130% 100% at 50% -10%,#16161B 0%,#08080A 58%);
+  display:flex;align-items:center;justify-content:center;padding:22px;
+  overscroll-behavior:none;
+}
+/* A fixed frame: the tab rail and the section line never move, only the row
+   list scrolls. A panel that grows and shrinks with the open section makes the
+   tabs dance under the finger, which is what a settings rail must never do. */
+.panel{
+  display:flex;flex-direction:column;
+  width:520px;height:min(800px,calc(100dvh - 44px));
+  background:var(--panel);border:1px solid var(--border);border-radius:10px;
+  overflow:hidden;
+  box-shadow:0 28px 70px rgba(0,0,0,.6),0 1px 0 rgba(255,255,255,.03) inset;
+}
+/* Brand strip: the wordmark's own background is #0E0E10, the panel colour, so
+   it sits on the chrome with no plate of its own. */
+.brand{display:flex;align-items:center;justify-content:space-between;
+  height:46px;flex:0 0 46px;padding:0 14px 0 16px;
+  /* viewport-fit=cover (below) lets the page reach the notch and the home
+     indicator, so the chrome must keep clear of them itself. */
+  padding-top:env(safe-area-inset-top);
+  height:calc(46px + env(safe-area-inset-top));
+  border-bottom:1px solid var(--border);background:#0B0B0D}
+.brand img{height:21px;width:auto;display:block;image-rendering:auto}
+.brandTag{font-size:9px;font-weight:700;letter-spacing:1.6px;color:var(--lo);
+  text-transform:uppercase}
+/* The board's own name (as the user typed it, never re-cased) and the app
+   version the dashboard's home bar carries — same pair, same corner idea. */
+.brandLeft{display:flex;align-items:center;gap:12px;min-width:0}
+.brandRight{display:flex;align-items:baseline;gap:10px;min-width:0}
+.brandName{font-size:11px;font-weight:600;letter-spacing:.3px;color:var(--mid);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:42vw}
+.brandVer{font-size:10px;font-weight:600;letter-spacing:.6px;color:var(--lo)}
+/* Available update, next to the version — the same fact the dashboard bar
+   shows. Clicking it opens Device ▸ MAINTENANCE, where the action lives. */
+.brandUpd{font-size:10px;font-weight:700;letter-spacing:.4px;color:#fff;
+  background:var(--accent);border-radius:5px;padding:2px 7px;
+  text-decoration:none;white-space:nowrap}
+.brandUpd:hover{filter:brightness(1.12)}
+.main{display:flex;flex:1 1 auto;min-height:0}
+
+/* ---- icon rail -------------------------------------------------------- */
+.rail{width:80px;flex:0 0 80px;background:#0B0B0D;border-right:1px solid var(--border);
+  display:flex;flex-direction:column;padding:6px 0;min-height:0;overflow-y:auto}
+.tab{position:relative;height:74px;flex:0 0 auto;display:flex;flex-direction:column;
+  align-items:center;justify-content:center;gap:6px;color:var(--mid);
+  cursor:pointer;user-select:none;transition:background .12s,color .12s}
+.icon{width:22px;height:22px;display:block;flex-shrink:0}
+.tab .icon{width:26px;height:26px}
+.tab .name{font-size:9.5px;font-weight:600;letter-spacing:.9px}
+.tab:hover{background:#151518;color:#C8C8CE}
+.tab.on{background:var(--active);color:var(--text)}
+.tab.on:before{content:"";position:absolute;left:0;top:12px;bottom:12px;width:3px;
+  background:var(--accent);border-radius:0 2px 2px 0}
+
+/* ---- content column --------------------------------------------------- */
+.content{flex:1 1 auto;min-width:0;display:flex;flex-direction:column}
+.topline{display:flex;align-items:center;justify-content:space-between;gap:10px;
+  height:44px;flex:0 0 44px;padding:0 16px;border-bottom:1px solid var(--border)}
+.sections{font-size:10.5px;font-weight:600;letter-spacing:.9px;color:var(--mid);
+  text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.facts{display:flex;align-items:center;gap:7px;font-size:10.5px;letter-spacing:.4px;
+  color:var(--mid);font-variant-numeric:tabular-nums;white-space:nowrap}
+.dot{width:6px;height:6px;border-radius:50%;background:var(--good);
+  box-shadow:0 0 8px rgba(76,175,80,.55)}
+.dot.off{background:var(--lo);box-shadow:none}
+/* Preset bar: the Windows strip — label, the name as a dropdown, a `*` while a
+   write is pending, and "read-only" when Default (the locked baseline) is on. */
+.presetbar{display:flex;align-items:center;gap:8px;height:38px;flex:0 0 38px;
+  padding:0 14px;border-bottom:1px solid var(--border);background:#0B0B0D}
+.plabel{font-size:9px;font-weight:700;letter-spacing:1.2px;color:var(--lo)}
+.pname{display:flex;align-items:center;gap:7px;background:none;border:0;
+  font:inherit;font-size:12.5px;color:var(--text);cursor:pointer;
+  padding:4px 8px;border-radius:6px;max-width:240px}
+.pname:hover{background:var(--panel2)}
+.pname.locked{color:var(--mid)}
+.pname .pchev{color:var(--accent2);font-size:10px;line-height:1}
+.pdirty{color:var(--accent2);font-size:13px;line-height:1}
+.phint{margin-left:auto;font-size:9.5px;letter-spacing:.6px;color:var(--lo);
+  text-transform:uppercase}
+.pnotice{flex:0 0 auto;padding:8px 16px;border-bottom:1px solid var(--border);
+  background:#1A1210;color:#E0A080;font-size:11px;line-height:1.4;
+  letter-spacing:.3px}
+/* ---- mode switch: VP <-> Player -------------------------------------- */
+.modebar{display:flex;align-items:center;gap:8px;height:38px;flex:0 0 38px;
+  padding:0 14px;border-bottom:1px solid var(--border);background:#0B0B0D}
+.mbtn{flex:1 1 auto;height:26px;border:1px solid var(--border);border-radius:6px;
+  background:var(--panel2);color:var(--mid);font:600 10.5px/1 inherit;
+  letter-spacing:.7px;text-transform:uppercase;cursor:pointer}
+.mbtn:hover{background:#2E2E33}
+.mbtn.on{background:var(--accent);border-color:var(--accent);color:#fff}
+/* ---- remote view (rail tab) ------------------------------------------ */
+.remote{display:flex;flex-direction:column;gap:10px;padding:8px 8px 14px}
+.rstatus{font-size:11.5px;color:var(--mid);letter-spacing:.4px;text-align:center;
+  font-variant-numeric:tabular-nums;padding:4px 0;min-height:20px}
+.rpad{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;max-width:300px;
+  width:100%;margin:0 auto}
+.rrow{display:grid;gap:8px}
+.rrow.r2{grid-template-columns:repeat(2,1fr)}
+.rrow.r3{grid-template-columns:repeat(3,1fr)}
+.rrow.r5{grid-template-columns:repeat(5,1fr)}
+.rbtn{height:60px;border:1px solid var(--border);border-radius:10px;
+  background:var(--panel2);color:var(--text);font:600 15px/1 inherit;cursor:pointer;
+  display:flex;align-items:center;justify-content:center;flex-direction:column;gap:3px;
+  padding:4px;min-width:0}
+.rbtn:active{background:var(--accent);border-color:var(--accent);color:#fff}
+.rbtn:disabled{opacity:.3;cursor:default}
+.rbtn:disabled:active{background:var(--panel2);border-color:var(--border);
+  color:var(--text)}
+.rbtn .k{font-size:9px;font-weight:600;letter-spacing:.6px;color:var(--mid)}
+.rpad .icon{width:26px;height:26px}
+.rbtn:active .k{color:#fff}
+.rbtn.ok{background:#241A16;border-color:#4A2A1C;color:var(--accent2)}
+.rbtn.ok:active{background:var(--accent);color:#fff}
+.rrow .rbtn{height:44px;font-size:12px}
+.rhint{font-size:9.5px;color:var(--lo);text-align:center;letter-spacing:.4px;
+  padding:2px}
+/* ---- transport (only while a file plays) ------------------------------ */
+/* Two rows: the timeline across the full width, then the keys. */
+.transport{display:flex;flex-direction:column;gap:2px;flex:0 0 auto;
+  padding:8px 10px 6px;border-bottom:1px solid var(--border);background:#0B0B0D}
+.trow{display:flex;align-items:center;gap:6px}
+.tbtn{flex:1 1 0;min-width:0;height:44px;border:1px solid var(--border);
+  border-radius:8px;background:var(--panel2);color:var(--text);
+  font:600 15px/1 inherit;cursor:pointer;padding:0 6px;
+  display:flex;align-items:center;justify-content:center;flex-direction:column;gap:2px}
+.tbtn .tlabel{font-size:9px;line-height:1}
+.tbtn:hover{background:#2E2E33;border-color:#3A3A40}
+.tbtn:active{background:var(--accent);border-color:var(--accent);color:#fff}
+.tbtn:disabled{opacity:.35;cursor:default}
+.tbtn:disabled:hover{background:var(--panel2);border-color:var(--border)}
+/* The play key and the PNG key keep a fixed, generous width; the five
+   transport keys share what is left. */
+.tbtn.play{flex:0 0 70px;color:var(--accent2);font-size:17px}
+/* "snap", NOT "shot": .shot is the full-screen overlay container below. A
+   button carrying that class became a position:fixed full-width bar at the top
+   of the page (which is exactly where its label appeared). */
+.tbtn.snap{flex:0 0 72px;font-size:11px;letter-spacing:.4px}
+.tbtn.snap{flex-direction:row;gap:5px}
+.tbtn.snap .icon{width:18px;height:18px}
+.tmid{width:100%;display:flex;flex-direction:column;gap:0;padding:0 2px}
+/* The seek strip: 46 px of touch area around an 8 px track. Dragging scrubs;
+   releasing commits ONE absolute seek. */
+.strip{position:relative;height:52px;display:flex;align-items:center;
+  cursor:pointer;touch-action:none;user-select:none;-webkit-user-select:none}
+.strack{position:absolute;left:0;right:0;height:10px;border-radius:5px;
+  background:#232327;overflow:hidden}
+.sfill{height:100%;width:0%;border-radius:5px;background:var(--accent2)}
+.sthumbs{position:absolute;top:50%;left:0;width:24px;height:24px;
+  border-radius:50%;background:#F2F2F4;box-shadow:0 1px 5px #000a;
+  transform:translate(-50%,-50%);pointer-events:none}
+.sbubble{position:absolute;bottom:40px;transform:translateX(-50%);
+  background:#000d;border:1px solid #34343A;border-radius:6px;padding:4px 9px;
+  font-size:13px;font-variant-numeric:tabular-nums;color:#fff;display:none;
+  white-space:nowrap;pointer-events:none}
+.strip.drag .sbubble{display:block}
+.strip.drag .sthumbs{width:30px;height:30px}
+.tline{display:flex;align-items:center;gap:8px;font-size:9.5px;color:var(--mid);
+  font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden}
+.tline #tChap{flex:1 1 auto;overflow:hidden;text-overflow:ellipsis;
+  color:var(--lo);letter-spacing:.3px}
+/* ---- snapshot viewer -------------------------------------------------- */
+.shot{position:fixed;inset:0;background:rgba(0,0,0,.86);display:flex;
+  align-items:center;justify-content:center;padding:20px;z-index:20}
+.shotCard{max-width:min(96vw,1200px);max-height:92vh;display:flex;
+  flex-direction:column;gap:8px;background:#0E0E10;border:1px solid var(--border);
+  border-radius:10px;padding:10px;box-shadow:0 28px 70px rgba(0,0,0,.7)}
+.shotCard img{display:block;max-width:calc(min(96vw,1200px) - 22px);
+  max-height:calc(92vh - 70px);width:auto;height:auto;border-radius:4px;
+  background:#000}
+.shotBar{display:flex;align-items:center;gap:10px;justify-content:flex-end;
+  font-size:12px}
+.shotBar a,.shotBar button{color:var(--accent2);text-decoration:none;
+  background:none;border:0;font:inherit;cursor:pointer;padding:6px 8px}
+/* ---- modal: adding a source ------------------------------------------- */
+/* Adding a source is an INTERRUPTION, not a part of the page that unfolds:
+   it gets its own panel over the screen, so nothing below it slides and the
+   list behind it does not move while the form is open. */
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.74);display:flex;
+  align-items:center;justify-content:center;padding:16px;z-index:50}
+.modalcard{width:520px;max-width:100%;max-height:88vh;overflow:auto;
+  background:var(--panel);border:1px solid var(--border);border-radius:14px;
+  padding:14px 14px 10px;box-shadow:0 28px 70px rgba(0,0,0,.7)}
+.mtitle{font-weight:700;font-size:12px;letter-spacing:1.4px;
+  text-transform:uppercase;color:var(--mid);padding:2px 4px 12px}
+.modalbar{display:flex;justify-content:flex-end;gap:8px;padding:12px 4px 2px}
+.modalbar button{height:42px;padding:0 18px;border-radius:10px;font-size:14px}
+.modalbar .go{background:var(--accent);border-color:var(--accent);color:#fff}
+.modalbar button:disabled{opacity:.4;cursor:default}
+/* FIELD GUIDANCE. A wrong source is a form the user cannot see is wrong: the
+   rule is shown under the field as they type, and Add is disabled until the
+   form is valid, instead of a refusal after a round trip. */
+.fieldbad{border-color:#C0392B !important}
+.fhint{color:#E06C5A;font-size:10.5px;line-height:1.4;padding:0 10px 8px}
+.rowhint{color:var(--lo);font-size:9.5px;line-height:1.45;padding:0 12px 10px;margin-top:-2px}
+.merr{color:#E06C5A;font-size:11px;line-height:1.4;padding:2px 4px 8px}
+/* DISPLAY: the mode in use has to be obvious at a glance — every resolution
+   row used to look alike, so "which one am I on?" meant reading the note.
+   The row gets the accent rule and a tint; its rate gets a filled chip. */
+.dispRow{border-left:3px solid transparent}
+.dispRow.on{background:#17171A;border-left-color:var(--accent)}
+/* Scoped under .row.info: `.row.info .dl` sets the link colour with an element
+   selector, so a bare `.dispRate.on` loses the cascade and the chip's text
+   stayed accent-coloured on an accent background (unreadable). */
+/* .ctrl is `flex:0 0 auto` with no wrap — fine for one link, fatal for a list
+   of rate chips: the row ran off the right edge of a phone. This selector is
+   more specific, so it wins, and the chips wrap inside the row. */
+.row.info .disprates{flex:1 1 auto;min-width:0;max-width:100%;display:flex;
+  flex-wrap:wrap;justify-content:flex-end;gap:6px}
+.row.info .dispRate{display:inline-block;padding:3px 9px;border-radius:7px;
+  border:1px solid var(--border);background:#111113;color:var(--val);
+  text-decoration:none;font-variant-numeric:tabular-nums;white-space:nowrap}
+.row.info .dispRate.chosen{border-color:var(--accent2);color:var(--accent2);
+  font-weight:700}
+.row.info .dispRate.on{background:var(--accent);border-color:var(--accent);
+  color:#fff;font-weight:700}
+.dispRow .tag{display:inline-block;margin-left:8px;padding:1px 7px;
+  border-radius:6px;background:var(--accent);color:#fff;font-size:9.5px;
+  font-weight:700;letter-spacing:1px;vertical-align:2px}
+.shotBar a:hover,.shotBar button:hover{color:#fff}
+.hctext{padding:18px 22px;font-size:14px;color:var(--text);max-width:360px;
+  line-height:1.4}
+.hctext.err{color:#ff7a7a}
+.shotBar .danger{background:var(--accent);border-radius:6px;color:#fff}
+.shotBar .danger:hover{color:#fff;background:var(--accent2)}
+.body{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;
+  padding:4px 8px 10px;scrollbar-width:thin;scrollbar-color:#2A2A2E transparent}
+.body::-webkit-scrollbar{width:8px}
+.body::-webkit-scrollbar-thumb{background:#2A2A2E;border-radius:4px}
+
+/* ---- accordion -------------------------------------------------------- */
+.sect{margin-top:2px}
+.shead{display:flex;align-items:center;gap:8px;height:38px;padding:0 8px;
+  cursor:pointer;color:var(--accent2);user-select:none;border-radius:6px}
+.shead:hover{background:#161618}
+.shead .chev{width:12px;font-size:10px;font-weight:700;letter-spacing:1.5px}
+.shead .t{font-size:11px;font-weight:700;letter-spacing:1.5px;text-transform:uppercase}
+.shead .n{margin-left:auto;font-size:10px;letter-spacing:.6px;color:var(--lo)}
+.rows{padding:1px 0 6px}
+
+/* ---- rows ------------------------------------------------------------- */
+.row{display:flex;align-items:center;gap:10px;min-height:40px;padding:0 10px;
+  border-radius:6px}
+.row:hover{background:var(--panel2)}
+.row .lab{flex:1 1 auto;min-width:0;font-size:12.5px;letter-spacing:.15px;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row.inert .lab{color:var(--lo)}
+/* Wired but not in charge right now (the curve dials while Mode is Auto):
+   still usable, visibly down-weighted so a drag that changes nothing is a
+   thing the page told you about in advance. */
+.row.parked input,.row.parked .val{opacity:.45}
+.row.parked .lab{color:var(--mid)}
+.row.inert .ctrl{opacity:.4}
+.ctrl{flex:0 0 auto;display:flex;align-items:center;gap:6px}
+/* ONE VALUE COLUMN. The control used to be content-sized, so every combo with
+   a different value width moved the label/value boundary (and its chevrons)
+   row by row — the key/value pairs had unequal sizes. Fix the column widths;
+   the label takes the rest and truncates/wraps consistently. */
+.row.k-combo .ctrl{width:210px;justify-content:flex-end}
+.row.k-track .ctrl,.row.k-subtrack .ctrl{width:250px}
+.row.inert .ctrl *{cursor:default!important}
+
+/* bool: 46x22 */
+.tog{position:relative;width:46px;height:22px;border-radius:11px;background:var(--off);
+  border:1px solid var(--border);cursor:pointer;transition:background .14s,border-color .14s}
+.tog:after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;
+  border-radius:50%;background:#8E8E96;transition:transform .14s,background .14s}
+.tog .t{position:absolute;top:0;left:24px;width:20px;line-height:20px;text-align:center;
+  font-size:8px;font-weight:700;letter-spacing:.4px;color:#8E8E96}
+.tog.on{background:var(--accent);border-color:var(--accent2)}
+.tog.on:after{transform:translateX(24px);background:#fff}
+.tog.on .t{left:2px;color:#fff}
+
+/* slider: label+value, 8px track, 12x16 knob, min/max below */
+.row.slider{display:block;padding:6px 10px 8px;cursor:default}
+.row.slider .top{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+.row.slider .lab{flex:1 1 auto}
+.row.slider .val{font-size:12.5px;color:var(--val);font-variant-numeric:tabular-nums}
+.row.inert .val{color:var(--lo)}
+/* DISPLAY TARGET values accept typed entry: the value itself is the button. */
+.row.slider .val.editable{cursor:text;border-bottom:1px dotted var(--mid);
+  padding:0 2px}
+.row.slider .val.editable:hover{border-bottom-color:var(--text)}
+.row.slider .val input{width:76px;background:var(--panel2);
+  border:1px solid var(--accent2);border-radius:5px;color:var(--text);
+  font:inherit;font-size:12.5px;padding:1px 4px;text-align:right;
+  font-variant-numeric:tabular-nums}
+input[type=range]{-webkit-appearance:none;appearance:none;display:block;width:100%;
+  height:18px;margin:5px 0 1px;background:transparent;cursor:pointer}
+input[type=range]::-webkit-slider-runnable-track{height:8px;border-radius:2px;
+  background:linear-gradient(to right,var(--accent) 0 var(--p,50%),
+    var(--groove) var(--p,50%) 100%)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:12px;height:16px;
+  margin-top:-4px;border-radius:2px;background:var(--accent2);border:0;
+  box-shadow:0 1px 3px rgba(0,0,0,.6)}
+input[type=range]::-moz-range-track{height:8px;border-radius:2px;background:var(--groove)}
+input[type=range]::-moz-range-progress{height:8px;border-radius:2px;background:var(--accent)}
+input[type=range]::-moz-range-thumb{width:12px;height:16px;border:0;border-radius:2px;
+  background:var(--accent2)}
+input[type=range]:disabled{opacity:.4;cursor:default}
+.mm{display:flex;justify-content:space-between;font-size:10.5px;color:var(--lo);
+  letter-spacing:.3px;font-variant-numeric:tabular-nums}
+
+/* combo:  < value >  — fills the fixed control column */
+.combo{display:flex;align-items:center;gap:2px;width:100%;justify-content:space-between}
+.combo .v{flex:1 1 auto;min-width:0;text-align:right;font-size:12.5px;color:var(--val);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;padding:0 2px}
+/* Track labels carry language, title, codec and channels: give them the room
+   the Windows combo column has (250px control above). */
+.combo .chev{color:var(--accent2);font-size:13px;line-height:1;width:20px;height:26px;
+  display:flex;align-items:center;justify-content:center;cursor:pointer;border-radius:4px}
+.combo .chev:hover{background:#2C2C31}
+.row.inert .combo .chev,.row.inert .combo .v{color:var(--lo)}
+.cta{color:var(--accent2);font-size:11.5px;font-weight:600;letter-spacing:.4px;
+  text-transform:uppercase;cursor:pointer;padding:6px 2px}
+.row.inert .cta{color:var(--lo)}
+.readout{font-size:12px;color:var(--mid)}
+.signalCompare{max-width:100%;overflow-x:auto;border-bottom:1px solid var(--border)}
+.signalCompare table{border-collapse:separate;border-spacing:0;min-width:100%;
+  font-size:12px;text-align:left}
+.signalCompare th,.signalCompare td{padding:9px 10px;white-space:nowrap;
+  border-bottom:1px solid var(--groove);border-right:1px solid var(--border);
+  vertical-align:top}
+.signalCompare thead th{color:var(--mid);font-size:11px;font-weight:500;
+  background:var(--panel2)}
+.signalCompare th:first-child{position:sticky;left:0;z-index:1;background:var(--panel)}
+.signalCompare thead th:first-child{background:var(--panel2)}
+.signalCompare tbody tr:nth-child(even),
+.signalCompare tbody tr:nth-child(even) th{background:var(--active)}
+.signalCompare td{color:var(--val)}
+.signalCompare .signalSub{display:block;color:var(--mid);font-size:11px;margin-top:3px}
+.signalNote{padding:7px 10px;color:var(--mid);font-size:11px;line-height:1.45}
+@media(min-width:900px){
+  .panel:has(.signalCompare){width:min(1140px,calc(100vw - 44px))}
+}
+/* What the renderer says it applied. In Auto this is the model's answer for
+   the current scene, not the dial: the page never reports a value the picture
+   is not at. */
+.applied{margin:6px 10px 2px;padding:9px 10px;border:1px solid var(--border);
+  border-radius:8px;background:#111113;color:var(--mid);font-size:10.5px;
+  letter-spacing:.6px;font-variant-numeric:tabular-nums}
+.applied b{color:var(--accent2);font-weight:600}
+.applied .off{color:var(--lo)}
+
+/* DEVICE tab: read-only telemetry, so it must not look like something to tap. */
+.shead.info{cursor:default}
+.shead.info:hover{background:none}
+.row.info{min-height:34px;padding:5px 10px;align-items:baseline}
+.row.info:hover{background:none}
+.row.info .readout{font-size:12.5px;color:var(--val);text-align:right;
+  white-space:normal;line-height:1.4}
+.row.info.signalLine .ctrl{flex:1 1 auto;min-width:0;justify-content:flex-end}
+.row.info.signalLine .readout{white-space:nowrap;overflow-x:auto;max-width:100%;
+  text-align:left}
+/* Support rows: a download / upload control in the same rhythm as a readout. */
+.row.info .dl{color:var(--accent2);cursor:pointer;font-size:12.5px;
+  text-decoration:none;padding:6px 2px}
+.row.info .dl:hover{color:#fff;text-decoration:underline}
+
+/* The board's own address in the top line: on DHCP this is the one fact the
+   user needs before they change networks. */
+.boardaddr{opacity:.55;font-size:10.5px;letter-spacing:.3px;white-space:nowrap;
+  font-variant-numeric:tabular-nums}
+/* NETWORK: the only part of the DEVICE tab that is interactive. */
+.row.info.wifinet{cursor:pointer}
+.row.info.wifinet:hover{background:#161618}
+.row.info.wifinet .wifilock{margin-right:8px;opacity:.7}
+.row.info.wifinet .wifisig{opacity:.65;font-variant-numeric:tabular-nums}
+.wifirow{gap:8px}
+.wifirow input{flex:1;min-width:0;background:#111113;border:1px solid var(--border);
+  border-radius:7px;color:var(--val);font:inherit;font-size:12.5px;padding:7px 9px;
+  outline:none}
+.wifirow input:focus{border-color:var(--accent2)}
+/* A <select> in these rows must be the SAME box as an <input>: it was capped
+   at 62 % with the browser's own arrow on top, so "SMB / Windows share" came
+   out as "SMB / Win…" beside full-width inputs. Same flex, same border, and a
+   chevron of our own that costs the text no room. */
+.wifirow select{flex:1;min-width:0;background:#111113;border:1px solid var(--border);
+  border-radius:7px;color:var(--val);font:inherit;font-size:12.5px;
+  padding:7px 24px 7px 9px;outline:none;
+  appearance:none;-webkit-appearance:none;-moz-appearance:none;
+  background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'><path d='M1 1l4 4 4-4' fill='none' stroke='%238A8A90' stroke-width='1.5' stroke-linecap='round'/></svg>");
+  background-repeat:no-repeat;background-position:right 9px center;background-size:10px 6px;
+  text-overflow:ellipsis}
+.wifirow select:focus{border-color:var(--accent2)}
+.wifirow .dl{white-space:nowrap}
+.wifinote{padding:2px 10px 10px;color:var(--lo);font-size:10.5px;line-height:1.5}
+/* A tab the board has no rows for: say what it would have held and why not. */
+.emptyState{text-align:center;padding:24px 12px 12px;color:var(--lo);
+  font-size:9.5px;font-weight:700;letter-spacing:1.5px}
+.row.gated .why{font-size:10.5px;color:var(--lo);letter-spacing:.3px;
+  white-space:nowrap}
+
+/* ---- footer ----------------------------------------------------------- */
+.foot{display:flex;align-items:center;justify-content:space-between;gap:10px;
+  height:38px;flex:0 0 38px;padding:0 16px;border-top:1px solid var(--border);
+  background:#0B0B0D}
+.link{background:none;border:0;padding:0;font:inherit;font-size:10.5px;
+  letter-spacing:.5px;color:var(--lo);cursor:pointer;text-transform:uppercase;
+  font-weight:600}
+.link:hover{color:var(--mid)}
+.status{font-size:10.5px;letter-spacing:.4px;color:var(--lo);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.status.err{color:#F44336}
+
+/* ---- action feedback -------------------------------------------------- */
+/* The footer line is 10.5px and dim; on a phone, after tapping a switch with
+   your thumb over that corner, it is effectively invisible. Every action now
+   also raises a toast at the top of the viewport — the same sentence, where
+   the eye already is, and for long enough to read. */
+.toast{position:fixed;left:50%;top:14px;transform:translateX(-50%) translateY(-6px);
+  z-index:80;max-width:calc(100% - 28px);padding:9px 15px;border-radius:9px;
+  background:#1C1C21;border:1px solid var(--border2,#2A2A2E);color:var(--text);
+  font-size:13px;letter-spacing:.2px;line-height:1.35;text-align:center;
+  opacity:0;pointer-events:none;transition:opacity .16s,transform .16s}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+.toast.err{border-color:#7A2A26;color:#FF9A90}
+
+/* ---- combo menu ------------------------------------------------------- */
+.menu{position:fixed;z-index:60;background:var(--panel2);border:1px solid var(--border);
+  border-radius:8px;padding:5px;min-width:190px;max-height:min(320px,60dvh);
+  overflow:auto;overscroll-behavior:contain;
+  box-shadow:0 18px 44px rgba(0,0,0,.65)}
+.menu[hidden]{display:none}
+.menu .item{display:flex;align-items:center;justify-content:space-between;gap:12px;
+  height:34px;padding:0 10px;border-radius:6px;font-size:12.5px;color:var(--text);
+  cursor:pointer;white-space:nowrap}
+.menu .item:hover{background:#2A2A2E}
+.menu .item.sel{color:var(--accent2)}
+.menu .item .tick{color:var(--accent);font-size:11px}
+.menu .item .sub{color:var(--lo);font-size:10px;letter-spacing:.4px}
+.menu .item.danger{color:#F44336}
+.menu .sep{height:1px;background:var(--border);margin:5px 6px}
+.empty{padding:28px 12px;text-align:center;color:var(--lo);font-size:12px;
+  letter-spacing:.5px}
+
+@media (max-width:640px){
+  .row.info.signalLine{flex-wrap:wrap}
+  .row.info.signalLine .lab{flex:1 1 100%}
+  .row.info.signalLine .ctrl{flex:1 1 100%;justify-content:flex-start}
+  /* A RESOLUTION ROW CANNOT SHARE A LINE WITH ITS RATES. Eight chips beside a
+     "4096 x 2160" label ran off the right edge on a phone (measured 13:49).
+     The label takes its own line and the rates get the full width, wrapping. */
+  .row.info.dispRow{flex-wrap:wrap}
+  .row.info.dispRow .lab{flex:1 1 100%}
+  .row.info.dispRow .disprates{flex:1 1 100%;justify-content:flex-start}
+  /* Standalone (added to the home screen) sizes the viewport differently from
+     Safari's chrome. Without a hard 100% on the document and a shrinkable
+     content column, the last rows of a long section fell past the visible
+     area and the page could not be scrolled to them — HDR cut at "gamut
+     capacity", NLS and DEVICE's ACTIVE list the same way. */
+  html,body{height:100%;overflow:hidden}
+  body{padding:0;display:block;background:#08080A}
+  .panel{width:100%;height:100vh;height:100dvh;overflow:hidden;
+    border:0;border-radius:0;box-shadow:none}
+  /* A flex child defaults to min-height:auto and refuses to shrink below its
+     content, which is what pushed the foot off-screen and clipped the body. */
+  .content{min-height:0}
+  .brand{height:calc(46px + env(safe-area-inset-top));flex:0 0 auto;
+    padding-top:env(safe-area-inset-top)}
+  .main{flex-direction:column;min-height:0}
+  /* The rail keeps REAL tab sizes and scrolls sideways instead of squeezing
+     eight tabs into the width: 8 x 48 px made a 19 px glyph and an 8 px label,
+     which is unreadable and easy to miss with a thumb. */
+  .rail{width:100%;flex:0 0 auto;flex-direction:row;border-right:0;
+    border-bottom:1px solid var(--border);padding:0;
+    overflow-x:auto;overflow-y:hidden;scrollbar-width:none;
+    -webkit-overflow-scrolling:touch}
+  .rail::-webkit-scrollbar{display:none}
+  /* Six tabs share the width equally (no leftover gap), and the glyph takes the
+     room that used to sit empty: a 27 px icon in a 72 px tab. min-width keeps
+     a very narrow phone scrolling instead of squashing them. */
+  .tab{flex:1 1 0;min-width:58px;height:72px;gap:5px}
+  .tab .glyph{font-size:27px}
+  .tab .name{font-size:10px;letter-spacing:.2px}
+  .tab.on:before{left:10px;right:10px;top:0;bottom:auto;width:auto;height:2px;
+    border-radius:0 0 2px 2px}
+  /* The tab name is already highlighted in the rail; repeating it here only
+     truncated to "REMO…" next to the live facts. */
+  .topline .sections{display:none}
+  .row:hover{background:none}
+  .row:active{background:var(--panel2)}
+  .shead:hover{background:none}
+  .shead:active{background:#161618}
+  input[type=range]{height:26px}
+  input[type=range]::-webkit-slider-thumb{width:16px;height:20px;margin-top:-6px}
+  /* Keep the last row clear of the home indicator, and let the whole column
+     carry the momentum scroll on iOS. */
+  .body{padding-bottom:calc(16px + env(safe-area-inset-bottom));
+    -webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+  .foot{padding-bottom:env(safe-area-inset-bottom);height:calc(38px + env(safe-area-inset-bottom))}
+}
+
+/* Sub-heads inside a section: the source list has a title, and the add form is
+   a nested disclosure that starts folded. */
+.subhead{padding:8px 10px 2px;font-size:10px;font-weight:700;letter-spacing:1.4px;
+  color:var(--lo);text-transform:uppercase}
+.shead.sub{height:36px;padding-left:22px}
+.shead.sub .t{font-size:10.5px}
+
+/* READABILITY ON A PHONE. Professional mobile type is 16-17 px for body and
+   controls, 44-48 px touch targets, and 16 px inputs (which also stops iOS
+   zooming the page on focus). This product is used by every age group; nobody
+   should have to pinch to read a setting. The denser desktop scale above stays:
+   12.5 px inside a 520 px panel with a pointer is deliberate information
+   density, not a phone. */
+@media (max-width:820px){
+  body{font-size:16px;line-height:1.45}
+  .row{min-height:52px;padding:6px 12px}
+  .row .lab{font-size:16px;white-space:normal;line-height:1.35}
+  .readout,.row.info .readout{font-size:15px;line-height:1.45}
+  .row .val{font-size:16px}
+  /* Same fixed value column on a phone, sized for a 390 px viewport so the
+     label still has room to wrap. */
+  .row.k-combo .ctrl{width:150px}
+  .row.k-track .ctrl,.row.k-subtrack .ctrl{width:170px}
+  .combo .v{font-size:16px}
+  .row.info .dl,.dl,.cta{font-size:16px;padding:10px 4px;min-height:44px;
+    display:inline-flex;align-items:center}
+  .shead{height:46px;padding:0 12px}
+  .shead .t{font-size:13px;letter-spacing:1.2px}
+  .shead .chev{font-size:12px;width:14px}
+  .shead.sub{height:42px;padding-left:20px}
+  .shead.sub .t{font-size:12px}
+  .subhead{font-size:12px;padding:12px 12px 4px}
+  .wifirow input{font-size:16px;padding:12px;min-height:46px;
+    border-radius:8px}
+  /* Keep room for our chevron when the padding grows for touch. */
+  .wifirow select{font-size:16px;padding:12px 30px 12px 12px;min-height:46px;
+    border-radius:8px;background-position:right 12px center}
+  /* iOS zooms into any focused field under 16 px and KEEPS the zoom after the
+     keyboard closes — that was the "app zooms in" while typing a Wi-Fi
+     password or the board name. */
+  input:not([type=range]):not([type=file]),select,textarea{font-size:16px}
+  .wifirow .dl{font-size:16px}
+  .wifinote{font-size:14px;line-height:1.55;padding:4px 12px 12px}
+  .empty{font-size:14px}
+  .topline .facts{font-size:13px}
+  .pname{font-size:15px}
+  .foot{font-size:12px}
+  input[type=range]{height:34px}
+  input[type=range]::-webkit-slider-thumb{width:22px;height:26px;margin-top:-8px}
+}
+</style>
+</head>
+<body>
+<div class="panel">
+  <div class="brand">
+    <span class="brandLeft"><img src="assets/wordmark.png" alt="Unplugged"><span
+      class="brandVer" id="brandVer"></span><a class="brandUpd" id="brandUpd"
+      href="#" hidden></a></span>
+    <span class="brandRight"><span class="brandName" id="brandTag"></span></span>
+  </div>
+  <div class="main">
+  <nav class="rail" id="rail" aria-label="Settings tabs"></nav>
+  <div class="content">
+    <div class="topline">
+      <span class="sections" id="sections"></span>
+      <span class="facts"><i class="dot" id="dot"></i><span id="factText">—</span><span class="boardaddr" id="boardAddr"></span><a href="/profile" target="_blank" title="Per-operation time histograms (JSON): every pipeline stage, normalised, in ms" style="margin-left:12px;color:inherit;opacity:.55;font-size:11px;text-decoration:none">profile ‹</a></span>
+    </div>
+    <div class="presetbar">
+      <span class="plabel">PRESET</span>
+      <button class="pname" id="pname" title="Choose preset">
+        <span id="pnameText">—</span><span class="pchev">▾</span>
+      </button>
+      <span class="pdirty" id="pdirty"></span>
+      <span class="phint" id="phint"></span>
+    </div>
+    <div class="modebar">
+      <!-- A TV presents an HDMI source as a PLACE ("Inputs"), not as a feature.
+           "Video processor" is what the box does; it belongs in the settings
+           vocabulary (ZION/HDR/OUTPUT), not on the where-am-I switch.
+           HOME is first because it is where the box starts and where it
+           returns to; the input is the second place, not the default. -->
+      <button class="mbtn" id="mPlayer" title="The media library">Home</button>
+      <button class="mbtn" id="mVP" title="Watch the HDMI input, processed">HDMI Input</button>
+    </div>
+    <div class="transport" id="transport" hidden>
+      <!-- Two rows: the timeline gets the full width (it is the control most
+           used with a thumb), the transport keys get a row of their own so
+           each can be a comfortable 44 px target. -->
+      <div class="tmid">
+        <div class="strip" id="tStrip" role="slider" tabindex="0"
+             aria-label="Seek" aria-valuemin="0" aria-valuenow="0">
+          <div class="strack"><div class="sfill" id="tFill"></div></div>
+          <div class="sthumbs" id="tThumb"></div>
+          <div class="sbubble" id="tBubble">0:00</div>
+        </div>
+        <div class="tline"><span id="tTime">0:00</span><span id="tChap"></span>
+          <span id="tDur">0:00</span></div>
+      </div>
+      <div class="trow">
+        <button class="tbtn" id="tPrev" data-icon="skipBack" aria-label="Previous chapter" title="Previous chapter"></button>
+        <button class="tbtn" id="tBack" data-icon="rewind" aria-label="Back 5 seconds" title="Back 5 seconds"><span class="tlabel">5s</span></button>
+        <button class="tbtn play" id="tPlay" data-icon="play" aria-label="Play / pause" title="Play / pause"></button>
+        <button class="tbtn" id="tFwd" data-icon="forward" aria-label="Forward 5 seconds" title="Forward 5 seconds"><span class="tlabel">5s</span></button>
+        <button class="tbtn" id="tNext" data-icon="skipNext" aria-label="Next chapter" title="Next chapter"></button>
+        <button class="tbtn snap" id="tShot" data-icon="download" aria-label="Pause and save this frame as PNG" title="Pause and save this frame as PNG">PNG</button>
+      </div>
+    </div>
+    <div class="pnotice" id="pnotice" hidden></div>
+    <div class="body" id="body"><div class="empty">CONNECTING…</div></div>
+  </div>
+  </div>
+  <div class="toast" id="toast"></div>
+</div>
+<div class="menu" id="menu" hidden></div>
+<div class="shot" id="shot" hidden>
+  <div class="shotCard">
+    <img id="shotImg" alt="Saved frame">
+    <div class="shotBar">
+      <a id="shotDl" download="unplugged.png" target="_blank"
+         rel="noopener">Download PNG</a>
+      <button id="shotClose">Close</button>
+    </div>
+  </div>
+</div>
+<div class="shot" id="homeConfirm" hidden>
+  <div class="shotCard">
+    <div class="hctext">Stop playback and return to the library?</div>
+    <div class="shotBar">
+      <button id="homeNo">Cancel</button>
+      <button id="homeYes" class="danger">Stop &amp; Home</button>
+    </div>
+  </div>
+</div>
+<!-- A message the user must acknowledge. The transient toast is for
+     acknowledgements of a row change; an update answer is a decision the user
+     asked for and must stay on screen until they press OK. -->
+<div class="shot" id="msgBox" hidden>
+  <div class="shotCard">
+    <div class="hctext" id="msgText"></div>
+    <div class="shotBar"><button id="msgOk">OK</button></div>
+  </div>
+</div>
+
+<script>
+"use strict";
+const ICONS = {
+  remote:'<rect x="6" y="2" width="12" height="20" rx="3"/><circle cx="12" cy="9" r="3"/><path d="M9 17h.01M15 17h.01"/>',
+  play:'<path d="m8 4 12 8-12 8Z" fill="currentColor" stroke="none"/>',
+  pause:'<path d="M8 5v14M16 5v14" stroke-width="4"/>',
+  hdr:'<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18Z" fill="currentColor" stroke="none"/>',
+  zion:'<path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5Z"/>',
+  output:'<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v4M8 21h8"/>',
+  info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/>',
+  up:'<path d="m6 15 6-6 6 6"/>',
+  left:'<path d="m15 6-6 6 6 6"/>',
+  right:'<path d="m9 6 6 6-6 6"/>',
+  down:'<path d="m6 9 6 6 6-6"/>',
+  back:'<path d="M20 12H4m6-6-6 6 6 6"/>',
+  home:'<path d="m3 10 9-7 9 7M5 9v12h5v-7h4v7h5V9"/>',
+  volumeDown:'<path d="M4 9h4l5-4v14l-5-4H4ZM17 12h5"/>',
+  volumeUp:'<path d="M3 9h4l5-4v14l-5-4H3ZM16 12h6m-3-3v6"/>',
+  mute:'<path d="M3 9h4l5-4v14l-5-4H3Zm13 0 6 6m0-6-6 6"/>',
+  stop:'<rect x="6" y="6" width="12" height="12" rx="1" fill="currentColor" stroke="none"/>',
+  download:'<path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"/>',
+  settings:'<path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2" fill="var(--panel2)"/><circle cx="15" cy="12" r="2" fill="var(--panel2)"/><circle cx="9" cy="18" r="2" fill="var(--panel2)"/>',
+  hide:'<path d="M3 3l18 18M10 5c5-1 9 4 11 7l-3 4M14 19C9 20 5 16 3 12l3-4M10 10a3 3 0 0 0 4 4"/>',
+  restore:'<path d="M3 10a9 9 0 1 1 1 7M3 4v6h6M12 7v5l3 2"/>',
+  skipBack:'<path d="M5 5v14m14-14L8 12l11 7Z"/>',
+  skipNext:'<path d="M19 5v14M5 5l11 7-11 7Z"/>',
+  rewind:'<path d="m11 5-8 7 8 7Zm10 0-8 7 8 7Z"/>',
+  forward:'<path d="m3 5 8 7-8 7Zm10 0 8 7-8 7Z"/>'
+};
+function icon(name){
+  if (!Object.hasOwn(ICONS, name)) throw new Error("Unknown icon: " + name);
+  return '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
+    'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" ' +
+    'aria-hidden="true" focusable="false">' + ICONS[name] + "</svg>";
+}
+for (const button of document.querySelectorAll("[data-icon]"))
+  button.insertAdjacentHTML("afterbegin", icon(button.dataset.icon));
+/* One page, one schema. /schema is the Windows row table (labels, ranges,
+   sections, gates); /state is what the renderer is actually at. The rail and
+   the accordion are generated from those two, never hard-coded, so a row that
+   is added on the Windows side shows up here by itself. */
+const TABS = [
+  // The phone as a touch remote. Rail tab so the user can jump into it and
+  // straight back to the settings tabs without leaving the page.
+  {g:7, icon:"remote", name:"REMOTE",   tint:"#E8551F"},
+  {g:0, icon:"play", name:"PLAYBACK", tint:"#8A7CD8"},
+  // No SOURCE tab: the board has exactly one video input (the HDMI receiver),
+  // so those rows only ever restated the same facts. Their keys still exist in
+  // the schema; nothing on this page has to choose a source.
+  {g:2, icon:"hdr", name:"HDR",      tint:"#C8A030"},
+  {g:3, icon:"zion", name:"ZION",     tint:"#C87040"},
+  {g:4, icon:"output", name:"OUTPUT",   tint:"#4CAF78"},
+  // No SYSTEM tab: its App rows (updates, firmware, reset) live at the bottom
+  // of DEVICE, which is the same subject — this one box.
+  // Not a Windows tab: the TV overlay's device-health column, made readable on
+  // a phone. Same numbers, one source (the shell's HwStats).
+  {g:6, icon:"info", name:"DEVICE",   tint:"#29B6F6"}
+];
+const REMOTE_TAB = 7;
+// The schema groups behind the rail. SYSTEM (5) has no tab of its own any
+// more: its rows are rendered at the bottom of DEVICE (6).
+const SYSTEM_GROUP = 5;
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s).replace(/[&<>"]/g,
+  c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+let SCHEMA = null;
+let ST = {keys:{}, unwired:[], facts:{}, locks:{}};
+let UNWIRED = new Set();
+// The product opens on the REMOTE tab: the phone is a remote control first and
+// a settings surface second. (The rail keeps every tab; this is only the
+// landing one.) `lastSettingsTab` is where the remote's SETTINGS key goes back
+// to — whichever settings tab was open last, not a fixed one.
+let lastSettingsTab = 0;
+let TAB = REMOTE_TAB;
+let OPEN = {};          // tab index -> open section name
+// Every row the Windows shell has is on the page by default — parity first.
+// Rows the board cannot drive yet render dimmed and refuse a set with
+// "Not wired yet". The footer toggle flips to the live-only view (?all=0).
+let HOLD = new Map();   // key -> timestamp we stop overriding this control
+let known = false;      // have we seen a /state yet
+let P = {active: "", locked: false, names: [], dirty: false};
+let polls = 0;
+let audioSwitchPending = false;
+let audioSwitchVersion = 0;
+
+/* ---------- formatting ---------- */
+function decimals(r){
+  if (r.kind !== "slider") return 0;
+  const st = Number(r.step) || 0;
+  return st >= 1 ? 0 : (st >= 0.1 ? 1 : 2);
+}
+const fmt = (r, v) => Number(v).toFixed(decimals(r));
+function optLabel(r, v){
+  const o = (r.options || []).find(x => Number(x.value) === Number(v));
+  return o ? (o.label || String(o.value)) : String(v);
+}
+const pct = (r, v) => 100 * (Number(v) - Number(r.min)) /
+  Math.max(1e-6, Number(r.max) - Number(r.min));
+const PLAYBACK_ONLY = new Set(["pb.audioTrack", "audio.mode", "pb.audioDelay",
+  "pb.subTrack", "zion.mmrLut"]);
+const inPlayerMode = (facts) =>
+  String((facts || {}).mode || "").toLowerCase() === "player";
+const isPlaybackLocked = (r) => PLAYBACK_ONLY.has(r.key) && !inPlayerMode(ST.facts);
+const isLive = (r) => !UNWIRED.has(r.key) && !isPlaybackLocked(r);
+
+/* ---------- build ---------- */
+function rowsFor(g, list){
+  return list.filter(r => r.group === g);
+}
+function sectionsOf(rows){
+  const out = [];
+  for (const r of rows){
+    const name = r.section || "Grade";
+    let s = out.find(x => x.name === name);
+    if (!s) out.push(s = {name, rows:[]});
+    s.rows.push(r);
+  }
+  return out;
+}
+
+// One accordion section, used by the schema tabs and by DEVICE (which hosts the
+// SYSTEM rows below its health panels).
+function appendSection(body, name, rows, open, onToggle){
+  const sec = document.createElement("div");
+  sec.className = "sect";
+  const head = document.createElement("div");
+  head.className = "shead";
+  head.innerHTML = '<span class="chev">' + (open ? "▼" : "▶") +
+    '</span><span class="t">' + esc(name) + "</span>" +
+    '<span class="n">' + rows.length + "</span>";
+  head.onclick = onToggle;
+  sec.appendChild(head);
+  if (open){
+    const box = document.createElement("div");
+    box.className = "rows";
+    for (const r of rows) box.appendChild(renderRow(r));
+    sec.appendChild(box);
+  }
+  body.appendChild(sec);
+  return sec;
+}
+
+function build(){
+  const all = SCHEMA.rows.filter(r => r.visible && r.available);
+  const list = all;
+  // The rail IS the Windows rail: all six tabs, always. A tab whose rows are
+  // all gated still exists — it says what it would have held, which is the
+  // audit made visible instead of a tab silently vanishing.
+  const rails = TABS;
+  if (!rails.some(t => t.g === TAB)) TAB = rails[0].g;
+
+  
+  const rail = $("#rail");
+  const firstRail = rail.childElementCount === 0;
+  rail.innerHTML = "";
+  for (const t of rails){
+    const el = document.createElement("div");
+    el.className = "tab" + (t.g === TAB ? " on" : "");
+    el.setAttribute("role", "tab");
+    el.innerHTML = '<div style="color:' + t.tint + '">' + icon(t.icon) +
+      '</div><div class="name">' + t.name + "</div>";
+    el.onclick = () => {
+      if (TAB !== REMOTE_TAB) lastSettingsTab = TAB;
+      TAB = t.g;
+      build();
+    };
+    rail.appendChild(el);
+    // On a phone the rail scrolls sideways. Opening the page must land HARD
+    // LEFT (centring the first tab pushed it off the screen edge); after that,
+    // a tab the user picked is brought into view only if it is not already
+    // fully visible, so the rail never jumps under the thumb.
+    if (t.g === TAB && !firstRail)
+      requestAnimationFrame(() => {
+        const r = rail.getBoundingClientRect(), b = el.getBoundingClientRect();
+        if (b.left < r.left || b.right > r.right)
+          rail.scrollLeft += b.left - r.left - 8;
+      });
+  }
+  if (firstRail) rail.scrollLeft = 0;
+
+  const body = $("#body");
+  if (TAB === INFO_TAB){
+    // DEVICE carries the SYSTEM rows too: there is one box, so one tab for it.
+    // Update checks, firmware installation and the app preferences belong with
+    // device health, and the rail gets a slot back on a phone.
+    const sysRows = rowsFor(SYSTEM_GROUP, list);
+    $("#sections").textContent =
+      "LIVE · PIPELINE · NETWORK · MAINTENANCE · SUPPORT" +
+      (sysRows.length ? " · SYSTEM" : "");
+    renderInfo(body);
+    // The SYSTEM group (updates, firmware, preferences) follows the dashboard.
+    for (const s of sectionsOf(sysRows))
+      appendSection(body, s.name, s.rows, false, () => {});
+    // ONE PANEL OPEN — LIVE. The dashboard blocks are built by hand and
+    // each had its own toggle, so every panel sat open and the page was a wall.
+    // The rule is applied to the finished DOM, in place: opening one folds the
+    // rest without a rebuild, so a half-typed name in BOARD survives a click.
+    {
+      const blocks = Array.prototype.slice.call(
+          body.querySelectorAll(":scope > .sect"));
+      const nameOf = (b) => {
+        const t = b.querySelector(".t");
+        return t ? t.textContent.trim() : "";
+      };
+      const first = blocks.length ? nameOf(blocks[0]) : null;
+      if (!blocks.some(b => nameOf(b) === OPEN[INFO_TAB]))
+        OPEN[INFO_TAB] = first;                 // LIVE
+      const apply = () => {
+        for (const b of blocks){
+          const rows = b.querySelector(".rows");
+          const chev = b.querySelector(".chev");
+          const open = nameOf(b) === OPEN[INFO_TAB];
+          if (rows) rows.hidden = !open;
+          if (chev) chev.textContent = open ? "▼" : "▶";
+        }
+      };
+      for (const b of blocks){
+        const head = b.querySelector(".shead");
+        if (!head) continue;
+        head.onclick = () => {
+          const n = nameOf(b);
+          OPEN[INFO_TAB] = (OPEN[INFO_TAB] === n) ? null : n;
+          apply();
+        };
+      }
+      apply();
+    }
+    paintFacts(ST.facts);
+    return;
+  }
+  if (TAB === REMOTE_TAB){
+    $("#sections").textContent = "REMOTE · MEDIA · PLAYBACK";
+    renderRemote(body);
+    paintFacts(ST.facts);
+    paintTransport(ST.facts || {});
+    paintMode(ST.facts || {});
+    paintRemote(ST.facts || {});
+    return;
+  }
+
+  // THE OUTPUT GROUP'S "OUTPUT" SECTION IS MPC-HC SPENT GLUE: swap effect,
+// exclusive fullscreen, VBlank wait, present time, reinit on display change —
+// none of which this box can act on. Only that section is dropped; the rest of
+// the group (NON-LINEAR STRETCH, colour depth) is live and must stay.
+  const rows = (TAB === 4)
+      ? rowsFor(TAB, list).filter(r => r.section !== "OUTPUT")
+      : rowsFor(TAB, list);
+  if (!rows.length){
+    const names = renderEmptyTab(body, TAB);
+    $("#sections").textContent = names.join(" · ");
+    paintFacts(ST.facts);
+    return;
+  }
+  const secs = sectionsOf(rows);
+  // ADVANCED is the workaround shelf: on OUTPUT it renders BELOW the DISPLAY
+  // block, so a display control never appears after a workaround.
+  const advSec = secs.find(s => s.name === "ADVANCED");
+  const mainSecs = secs.filter(s => s.name !== "ADVANCED");
+  const secNames = mainSecs.map(s => s.name);
+  if (TAB === 4) secNames.push("DISPLAY");
+  if (advSec) secNames.push("ADVANCED");
+  $("#sections").textContent = secNames.join(" · ");
+
+  // ONE GROUP OPEN PER PAGE. Which group a tab opens on, by tab group:
+//   PLAYBACK AUDIO · HDR Tonemap · ZION Grade · OUTPUT NLS · DEVICE PIPELINE
+// Everything else starts collapsed; opening one closes the others, so a long
+// scrollable page never makes the user hunt through two expanded walls.
+// (REMOTE has no groups at all.)
+const DEFAULTS = {0: "AUDIO", 2: "Tonemap", 3: "Grade",
+                  4: "NON-LINEAR STRETCH", 6: "LIVE"};
+const OWN_SECTIONS = {0: ["Sources"], 4: ["Display"]};
+const ownOpen = (OWN_SECTIONS[TAB] || []).includes(OPEN[TAB]);
+const openValid = secs.some(s => s.name === OPEN[TAB]) || ownOpen;
+if (!openValid){
+  const want = DEFAULTS[TAB];
+  const isOwn = (OWN_SECTIONS[TAB] || []).includes(want);
+  OPEN[TAB] = (want && (isOwn || secs.some(s => s.name === want))) ? want
+                                                                   : null;
+}
+
+  body.innerHTML = "";
+  if (TAB === 0 && !inPlayerMode(ST.facts)){
+    const note = document.createElement("div");
+    note.className = "wifinote";
+    note.textContent = "Tracks, HD audio and audio delay are available during " +
+      "media playback. Preferences and sources remain editable.";
+    body.appendChild(note);
+  }
+  // (DISPLAY is rendered after the group's own sections: NLS comes first.
+  //  ADVANCED is the workaround shelf and renders after DISPLAY.)
+  const addSection = (s) => {
+    const open = OPEN[TAB] === s.name;
+    const sec = document.createElement("div");
+    sec.className = "sect";
+    const head = document.createElement("div");
+    head.className = "shead";
+    head.innerHTML = '<span class="chev">' + (open ? "▼" : "▶") +
+      '</span><span class="t">' + esc(s.name) + "</span>" +
+      '<span class="n">' + s.rows.length + "</span>";
+    head.onclick = () => {
+      // ONE AT A TIME: opening this one closes whatever was open.
+      OPEN[TAB] = open ? null : s.name;
+      build();
+    };
+    sec.appendChild(head);
+    if (open){
+      const box = document.createElement("div");
+      box.className = "rows";
+      for (const r of s.rows){
+        box.appendChild(renderRow(r));
+        const lock = ST.locks && ST.locks[r.key];
+        const hint = lock
+          ? (lock.reason.startsWith("VP ")
+            ? "Limited by " + lock.reason + ". Your saved preference is retained."
+            : (LOCK_HINTS[r.key] || ("Locked by " + lock.reason + ".")))
+          : ROW_HINTS[r.key];
+        if (hint){
+          const d = document.createElement("div");
+          d.className = "rowhint";
+          d.textContent = hint;
+          box.appendChild(d);
+        }
+      }
+      sec.appendChild(box);
+    }
+    body.appendChild(sec);
+  };
+  for (const s of mainSecs) addSection(s);
+  // The ZION tab is where the curve lives: show what the renderer applied
+  // (the model in Auto, the dials in Manual) right under the controls.
+  if (TAB === 3){
+    const a = document.createElement("div");
+    a.className = "applied";
+    a.id = "applied";
+    body.appendChild(a);
+  }
+  // PLAYBACK also holds the media SOURCES: they decide what you can play, and
+  // this tab has the room. (They are not a device-health fact, so DEVICE is
+  // the wrong home for them — it was only ever a parking spot.)
+  if (TAB === 0) renderSources(body, OPEN[TAB] === "Sources");
+  // OUTPUT: the display mode list comes after NON-LINEAR STRETCH, and the
+  // ADVANCED workaround shelf comes after DISPLAY.
+  if (TAB === 4) renderDisplay(body, OPEN[4] === "Display");
+  if (advSec) addSection(advSec);
+  paintFacts(ST.facts);
+  paintValues();
+}
+
+/* DISPLAY: what the attached screen actually advertises, and a way to choose
+   one. A DCI-4K projector lists 4096x2160; a 16:9 panel does not — this shows
+   the difference from the EDID itself rather than from a specification. */
+function fmtHz(v){
+  const n = Math.round(Number(v) * 1000) / 1000;
+  return String(n);
+}
+
+// The last /display/modes answer. The list is redrawn from this the instant the
+// section is opened, and refreshed underneath it: fetching first meant
+// "Loading…" on every visit, for data that changes only when someone changes
+// the display.
+let DISP_LAST = null;
+
+async function renderDisplay(body, open){
+  const box = document.createElement("div");
+  box.className = "sect";
+  const head = document.createElement("div");
+  head.className = "shead";
+  head.innerHTML = '<span class="chev">' + (open ? "▼" : "▶") +
+    '</span><span class="t">DISPLAY</span>';
+  head.onclick = () => { OPEN[TAB] = open ? null : "Display"; build(); };
+  box.appendChild(head);
+  body.appendChild(box);
+  if (!open) return;
+
+  const rows = document.createElement("div");
+  rows.className = "rows";
+  rows.innerHTML = '<div class="subhead">MODES THIS DISPLAY ADVERTISES</div>' +
+    '<div id="dispList"></div>';
+  box.appendChild(rows);
+  const list = document.getElementById("dispList");
+  if (!list) return;
+
+  if (DISP_LAST) drawDisplay(list, DISP_LAST);
+  else list.textContent = "Loading…";
+  try {
+    const r = await fetch("/display/modes", {cache: "no-store"});
+    const j = await r.json();
+    DISP_LAST = j;
+    if (list.isConnected) drawDisplay(list, j);
+  } catch(_) {
+    if (!DISP_LAST) list.textContent = "Could not read the display.";
+  }
+}
+
+function drawDisplay(list, j){
+  list.innerHTML = "";
+  const cur = j.current || {}, chosen = j.chosen;
+  const disp = j.display || {};
+  // WHO IS ON THE END. The EDID names the panel; showing it means "which
+  // display is this?" is answered by the list itself, not by the person
+  // remembering what is plugged in.
+  let who = disp.name || disp.mfg || "";
+  if (disp.name && disp.mfg && disp.name.indexOf(disp.mfg) !== 0)
+    who += " (" + disp.mfg + ")";
+  if (disp.cmW && disp.cmH) who += " · " + disp.cmW + " × " + disp.cmH + " cm";
+  const note = document.createElement("div");
+  note.className = "wifinote";
+  note.textContent = (who ? who + " — " : "") + "In use now: " +
+    (cur.w ? cur.w + " × " + cur.h + " @ " + fmtHz(cur.hz) + " Hz" : "no display") +
+    (chosen ? "   ·   chosen: " + chosen.w + " × " + chosen.h + " @ " +
+              fmtHz(chosen.hz) + " Hz" : "");
+  list.appendChild(note);
+
+  const modes = j.modes || [];
+  if (!modes.length){
+    const none = document.createElement("div");
+    none.className = "wifinote";
+    none.textContent = "The connected display reported no modes.";
+    list.appendChild(none);
+  }
+  for (const m of modes){
+    // WHICH ONE AM I ON? The row in force gets the accent rule and a tint, and
+    // its rate gets a filled chip; a choice still being applied is outlined in
+    // the accent colour instead. Everything else stays quiet.
+    const row = document.createElement("div");
+    const isCur = !!cur && cur.w === m.w && cur.h === m.h;
+    row.className = "row info dispRow" + (isCur ? " on" : "");
+    const rates = (m.rates || []).map(r => {
+      const inUse = isCur && Math.abs((cur.hz || 0) - r) < 0.05;
+      const isChosen = !!chosen && chosen.w === m.w && chosen.h === m.h &&
+                       Math.abs(chosen.hz - r) < 0.05;
+      const cls = "dl dispRate" + (inUse ? " on" : (isChosen ? " chosen" : ""));
+      return '<a class="' + cls + '" href="#" data-w="' + m.w + '" data-h="' +
+        m.h + '" data-hz="' + r + '">' + fmtHz(r) + ' Hz</a>';
+    }).join("");
+    row.innerHTML = '<span class="lab">' + m.w + " × " + m.h +
+      (isCur ? '<span class="tag">IN USE</span>' : "") +
+      '</span><div class="ctrl disprates">' + rates + '</div>';
+    list.appendChild(row);
+  }
+  const auto = document.createElement("div");
+  auto.className = "row info";
+  auto.innerHTML = '<span class="lab"></span><div class="ctrl">' +
+    '<a class="dl" href="#" id="dispAuto">Automatic (display preferred)</a></div>';
+  list.appendChild(auto);
+
+  list.querySelectorAll("a[data-w]").forEach(a => {
+    a.onclick = (e) => {
+      e.preventDefault();
+      setDisplayMode(a.dataset.w, a.dataset.h, a.dataset.hz);
+    };
+  });
+  auto.querySelector("#dispAuto").onclick = (e) => {
+    e.preventDefault();
+    setDisplayAuto();
+  };
+}
+
+async function setDisplayMode(w, h, hz){
+  status("Switching the display to " + w + " × " + h + " @ " + fmtHz(hz) + " Hz…");
+  try {
+    const r = await (await fetch(
+      "/display/set?w=" + encodeURIComponent(w) + "&h=" + encodeURIComponent(h) +
+      "&hz=" + encodeURIComponent(hz), {method: "POST"})).json();
+    if (!r.ok){
+      status("The board refused: " + (r.error || "unknown"), true);
+      return;
+    }
+    status("Applying — the picture blinks while the display re-locks");
+    await waitForMode(w, h, hz);
+  } catch(_) {
+    status("No link to the board — it restarts to apply the change", true);
+  }
+}
+
+async function setDisplayAuto(){
+  status("Back to the display's preferred mode…");
+  try {
+    const r = await (await fetch("/display/auto", {method: "POST"})).json();
+    if (!r.ok){ status("The board refused", true); return; }
+    status("Applying — the picture blinks while the display re-locks");
+    // No target to wait for: the display's preferred timing is whatever it is,
+    // so give the restart time, read the truth, then rebuild.
+    await new Promise(res => setTimeout(res, 9000));
+    try {
+      const r = await fetch("/display/modes", {cache: "no-store"});
+      if (r.ok) DISP_LAST = await r.json();
+    } catch(_) {}
+    build();
+  } catch(_) {
+    status("No link to the board — it restarts to apply the change", true);
+  }
+}
+
+// THE LIST ON SCREEN MUST MATCH THE SCREEN. The switch restarts the shell, and
+// the list was drawn before that: leaving it there made "in use" name the mode
+// from BEFORE the change, which reads as "the switch did not happen". Wait for
+// the mode that was ASKED FOR to be the one in force — an answer that merely
+// arrives is not an answer that changed.
+async function waitForMode(w, h, hz){
+  const wantW = Number(w), wantH = Number(h), wantHz = Number(hz);
+  for (let i = 0; i < 20; i++){
+    await new Promise(res => setTimeout(res, 1500));
+    try {
+      const r = await fetch("/display/modes", {cache: "no-store"});
+      if (!r.ok) continue;                       // shell still restarting
+      const j = await r.json();
+      const c = j && j.current;
+      if (c && c.w === wantW && c.h === wantH &&
+          Math.abs((c.hz || 0) - wantHz) < 0.2){
+        DISP_LAST = j;      // the rebuild draws the NEW data with no flash
+        build();
+        return;
+      }
+    } catch(_) { /* keep waiting */ }
+  }
+  build();   // show whatever is true now rather than nothing
+}
+
+/* ---------- a tab whose rows are all absent on this board ---------- */
+function renderEmptyTab(body, g){
+  const gone = SCHEMA.rows.filter(r => r.group === g && r.visible && !r.available);
+  const names = [];
+  for (const r of gone){
+    const n = r.section || "General";
+    if (names.indexOf(n) < 0) names.push(n);
+  }
+  body.innerHTML = "";
+  if (!gone.length) return names.length ? names : ["Nothing here"];
+  const head = document.createElement("div");
+  head.className = "emptyState";
+  head.textContent = "NOT AVAILABLE ON THIS DEVICE";
+  body.appendChild(head);
+  for (const r of gone){
+    const el = document.createElement("div");
+    el.className = "row inert gated";
+    el.innerHTML = '<span class="lab">' + esc(r.label || r.key) +
+      '</span><div class="ctrl"><span class="why">' +
+      esc(r.reason || "") + "</span></div>";
+    body.appendChild(el);
+  }
+  return names;
+}
+
+/* ---------- device health (the TV overlay's left column, on the phone) ------ */
+const INFO_TAB = 6;
+const INFO_SECTIONS = [
+  // LIVE: what the box is doing right now. The GPU/CPU readings and the
+  // uptime / control-address facts live here instead of in sections of their
+  // own — one place for "what is this box doing", not four small ones.
+  {name: "LIVE", rows: [["mode", "Mode"], ["profile", "Pipeline profile"], ["work", "Present work"],
+    ["frames", "Frames"], ["drops", "Drops"],
+    ["captureErrors", "Capture DMA errors"], ["repeats", "Display repeats"],
+    ["presentErrors", "Display errors"],
+    ["audio", "Audio out"], ["nls", "NLS"], ["grade", "Grade"],
+    ["gpu", "GPU"], ["cpu", "CPU"], ["uptime", "Uptime"]]},
+  // PIPELINE: what the player's pipeline is running, stage by stage. Its own
+  // section because the answer is a list, not one value — and collapsed to
+  // start so it does not push LIVE off the screen.
+  {name: "PIPELINE", collapsed: true, rows: [
+    ["p_zc", "Zero-copy"], ["p_km", "KMS presenter"],
+    ["p_dp", "Output depth"], ["p_tone", "Tone map"],
+    ["p_ml", "AUTO ML grade"], ["p_dv", "DV compose"],
+    ["p_nls", "NLS"], ["p_deb", "Deband"], ["p_dit", "Dither"],
+    ["p_mc", "Micro-contrast"]]}
+];
+
+// NETWORK section (Device tab, third). It is the only part of this tab that is
+// interactive. Hidden entirely on a board with no wireless device: the page
+// never offers a control that cannot work. Every value shown comes from
+// NetworkManager through /state, never from what the page asked for.
+function renderNetwork(body){
+  const box = document.createElement("div");
+  box.className = "sect";
+  box.id = "wifiSect";
+  box.hidden = true;
+  box.innerHTML =
+    '<div class="shead info"><span class="chev">▼</span>' +
+    '<span class="t">NETWORK</span></div>' +
+    '<div class="rows">' +
+      '<div class="row info"><span class="lab">Wi-Fi</span>' +
+        '<div class="ctrl"><span class="readout" id="wifiState"></span></div></div>' +
+      '<div class="row info"><span class="lab">Network</span>' +
+        '<div class="ctrl"><span class="readout" id="wifiSsid"></span></div></div>' +
+      '<div class="row info"><span class="lab">Address</span>' +
+        '<div class="ctrl"><span class="readout" id="wifiIp"></span></div></div>' +
+      '<div class="row info"><span class="lab">Signal</span>' +
+        '<div class="ctrl"><span class="readout" id="wifiSig"></span></div></div>' +
+      '<div class="row info"><span class="lab">Networks</span>' +
+        '<div class="ctrl"><a class="dl" href="#" id="wifiScan">Scan</a>' +
+        ' · <a class="dl" href="#" id="wifiForget">Forget</a></div></div>' +
+    '</div>' +
+    '<div class="rows" id="wifiList" hidden></div>' +
+    '<div id="wifiJoin" hidden>' +
+      '<div class="row info wifirow"><span class="lab" id="wifiJoinSsid"></span>' +
+        '<div class="ctrl"><input id="wifiPsk" type="password" ' +
+        'autocomplete="off" placeholder="Wi-Fi password"> ' +
+        '<a class="dl" href="#" id="wifiGo">Connect</a></div></div>' +
+      '<div class="wifinote" id="wifiHint" hidden>The board is switching ' +
+        'networks. If this page stops responding, join “<span ' +
+        'id="wifiHintSsid"></span>” on your phone and reopen the address ' +
+        'shown in the top bar.</div>' +
+    '</div>';
+  body.appendChild(box);
+  box.querySelector("#wifiScan").onclick = (e) => {
+    e.preventDefault();
+    wifiScan();
+  };
+  box.querySelector("#wifiForget").onclick = (e) => {
+    e.preventDefault();
+    wifiForget();
+  };
+  box.querySelector("#wifiGo").onclick = (e) => {
+    e.preventDefault();
+    wifiConnect(wifiPickSsid);
+  };
+  box.querySelector("#wifiPsk").onkeydown = (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      wifiConnect(wifiPickSsid);
+    }
+  };
+}
+
+function renderInfo(body){
+  body.innerHTML = "";
+  for (const sec of INFO_SECTIONS){
+    const box = document.createElement("div");
+    box.className = "sect";
+    const head = document.createElement("div");
+    head.className = "shead info";
+    head.innerHTML = '<span class="chev">▼</span><span class="t">' +
+      esc(sec.name) + "</span>";
+    box.appendChild(head);
+    const rows = document.createElement("div");
+    rows.className = "rows";
+    if (sec.name === "LIVE"){
+      const comparison = document.createElement("div");
+      comparison.className = "signalCompare";
+      comparison.tabIndex = 0;
+      comparison.setAttribute("role", "region");
+      comparison.setAttribute("aria-label", "Source and renderer signal comparison");
+      const columns = [["resolution", "Resolution"], ["container", "Container / transport"],
+        ["hdr", "HDR format"], ["colour", "Colour space"], ["trc", "TRC"],
+        ["format", "Pixel format"], ["rate", "Rate"]];
+      comparison.innerHTML = '<table><thead><tr><th scope="col">Signal</th>' +
+        columns.map(([, label]) => '<th scope="col">' + label + '</th>').join("") +
+        '</tr></thead><tbody>' +
+        [["sourceSignal", "Input"], ["rendererSignal", "Renderer"]].map(([key, label]) =>
+          '<tr data-signal="' + key + '"><th scope="row">' + label + '</th>' +
+          columns.map(([id]) => '<td data-signal-field="' + id + '"></td>').join("") +
+          '</tr>').join("") + '</tbody></table>';
+      rows.appendChild(comparison);
+      const note = document.createElement("div");
+      note.className = "signalNote";
+      note.dataset.signalNote = "";
+      rows.appendChild(note);
+    }
+    for (const [k, label] of sec.rows){
+      const el = document.createElement("div");
+      el.className = "row info";
+      if (k === "input" || k === "output"){
+        el.classList.add("signalLine");
+        el.title = k === "input" ? "Source format and frame rate"
+          : "Renderer format, display refresh (Hz), and rendered frames per second (fps)";
+      }
+      if (k === "work")
+        el.title = "30-frame average of the present-stage window, excluding flip wait. Not total pipeline cost or available GPU headroom.";
+      el.innerHTML = '<span class="lab">' + esc(label) +
+        '</span><div class="ctrl"><span class="readout" data-f="' + k +
+        '"></span></div>';
+      rows.appendChild(el);
+    }
+    box.appendChild(rows);
+    // Every info section folds; a section marked collapsed starts folded.
+    if (sec.collapsed){
+      rows.hidden = true;
+      head.querySelector(".chev").textContent = "▶";
+    }
+    head.onclick = () => {
+      rows.hidden = !rows.hidden;
+      head.querySelector(".chev").textContent = rows.hidden ? "▶" : "▼";
+    };
+    body.appendChild(box);
+  }
+
+  // NETWORK is third: it is the only part of this tab that is interactive and
+  // the one a user reaches for after "what is the box doing" (LIVE) and "what
+  // is it running" (PIPELINE). The block lives in renderNetwork above.
+  renderNetwork(body);
+
+  // MAINTENANCE. The name on the TV, the clock and time zone it keeps, and the
+  // power verbs — every action that OWNS the box, in one section. The clock
+  // shown here is the BOARD's, not the phone's: after a time-zone change the
+  // phone's own clock is irrelevant.
+  {
+    const box = document.createElement("div");
+    box.className = "sect";
+    box.innerHTML =
+      '<div class="shead info"><span class="chev">▼</span>' +
+      '<span class="t">MAINTENANCE</span></div>' +
+      '<div class="rows">' +
+        '<div class="row info wifirow"><span class="lab">Name</span>' +
+          '<div class="ctrl"><input id="boardNameInput" maxlength="40" ' +
+          'autocomplete="off" spellcheck="false"> ' +
+          '<a class="dl" href="#" id="boardNameSave">Save</a></div></div>' +
+        '<div class="row info"><span class="lab">Time</span>' +
+          '<div class="ctrl"><span class="readout" id="boardClock"></span></div></div>' +
+        '<div class="row info"><span class="lab">Time zone</span>' +
+          '<div class="ctrl"><select id="boardTz"><option>Loading…</option>' +
+          '</select></div></div>' +
+        // Destructive and irreversible from the page (no wake-on-LAN on this
+        // board), so both verbs ask first and the shutdown says why.
+        '<div class="row info"><span class="lab">Restart</span>' +
+          '<div class="ctrl"><a class="dl" href="#" id="pwReboot">Reboot the Device</a></div></div>' +
+        '<div class="row info"><span class="lab">Power</span>' +
+          '<div class="ctrl"><a class="dl" href="#" id="pwOff">Shut down</a></div></div>' +
+      '</div>' +
+      '<div class="wifinote" id="boardTzNote" hidden></div>' +
+      '<div class="wifinote">This board has no wake-on-LAN. After a shutdown, ' +
+      'press the power button on the box to start it again.</div>';
+    body.appendChild(box);
+    const nameEl = box.querySelector("#boardNameInput");
+    const save = async () => {
+      const v = nameEl.value.trim();
+      try {
+        const j = await (await fetch("/name", {method: "POST",
+          body: "value=" + encodeURIComponent(v)})).json();
+        if (j.ok){ toast(v || "Name cleared", true); status(""); }
+        else status("Name: " + (j.error || "could not save"), true);
+      } catch(e){ status("No link to the board", true); }
+      setTimeout(poll, 800);
+    };
+    box.querySelector("#boardNameSave").onclick = (e) => { e.preventDefault(); save(); };
+    nameEl.onkeydown = (e) => {
+      if (e.key === "Enter") { e.preventDefault(); save(); }
+    };
+    box.querySelector("#boardTz").onchange = async (e) => {
+      const zone = e.target.value;
+      const note = box.querySelector("#boardTzNote");
+      note.hidden = false;
+      note.textContent = "Setting the time zone to " + zone + "…";
+      try {
+        const j = await (await fetch("/timezone", {method: "POST",
+          body: "zone=" + encodeURIComponent(zone)})).json();
+        if (j.ok){ note.textContent = "Time zone: " + zone; setTimeout(poll, 800); }
+        else note.textContent = "Refused: " + (j.error || "unknown error");
+      } catch(err){ note.textContent = "No link to the board"; }
+    };
+    box.querySelector("#pwReboot").onclick = (e) => { e.preventDefault(); powerAction("reboot"); };
+    box.querySelector("#pwOff").onclick = (e) => { e.preventDefault(); powerAction("shutdown"); };
+  }
+
+  // SUPPORT. The build signature (what this box IS), the three actions the
+  // user cannot get anywhere else without a terminal — a diagnostics bundle,
+  // a settings backup, and putting that backup back — and the update check.
+  // The bundle is built in RAM on the box and streamed, so nothing is written
+  // to the disk and no USB stick is needed.
+  {
+    const box = document.createElement("div");
+    box.className = "sect";
+    box.innerHTML =
+      '<div class="shead info"><span class="chev">▼</span>' +
+      '<span class="t">SUPPORT</span></div>' +
+      '<div class="rows">' +
+        // The build signature first: HW-RAM-built-caps-build, e.g.
+        // CM3588-8G-261107T1259-DHM-FFE6FD. Read out verbatim for support.
+        '<div class="row info"><span class="lab">Firmware</span>' +
+          '<div class="ctrl"><span class="readout" data-f="fw"></span></div></div>' +
+        '<div class="row info"><span class="lab">App</span>' +
+          '<div class="ctrl"><span class="readout" data-f="app"></span></div></div>' +
+        // ONE update row. The state and the action are the same fact, so they are
+        // the same row: "Check now" when nothing is waiting, "Update now — vX"
+        // when the signed channel has confirmed a release.
+        '<div class="row info"><span class="lab">Software update</span>' +
+          '<div class="ctrl"><a class="dl" href="#" id="updCheck">Check now</a>' +
+          '</div></div>' +
+        // Revert: switches between the two installed app trees. Shown only
+        // when the updater has a previous version on the card.
+        '<div class="row info" id="updRevertRow" hidden>' +
+          '<span class="lab">Previous version</span>' +
+          '<div class="ctrl"><a class="dl" href="#" id="updRevert">Revert</a></div></div>' +
+        // Power users: install a signed bundle handed to them for urgent
+        // feedback builds. The board verifies it exactly like the channel.
+        '<div class="row info"><span class="lab">Install update file</span>' +
+          '<div class="ctrl"><label class="dl" for="updFile">Choose file…' +
+          '</label><input id="updFile" type="file" accept=".gz,.tgz,' +
+          'application/gzip" hidden></div></div>' +
+        '<div class="row info"><span class="lab">Diagnostics</span>' +
+          '<div class="ctrl"><a class="dl" href="/diagnostics.tar.gz" ' +
+          'download="unplugged-diagnostics.tar.gz">Download bundle</a></div></div>' +
+        '<div class="row info"><span class="lab">Back up settings</span>' +
+          '<div class="ctrl"><a class="dl" href="/settings.tar.gz" ' +
+          'download="unplugged-settings.tar.gz">Download backup</a></div></div>' +
+        '<div class="row info"><span class="lab">Restore settings</span>' +
+          '<div class="ctrl"><label class="dl" for="restoreFile">Choose file…' +
+          '</label><input id="restoreFile" type="file" accept=".gz,.tgz,' +
+          'application/gzip" hidden></div></div>' +
+      '</div>';
+    body.appendChild(box);
+    const inp = box.querySelector("#restoreFile");
+    // SOFTWARE UPDATE. "Check now" asks the signed channel; "Update now — vX"
+    // starts the root updater. It verifies the signature and artifact hash,
+    // restarts the shell and rolls back on a failed health gate; the page
+    // reports each phase from /update_status and waits.
+    const upd = box.querySelector("#updCheck");
+    if (upd) upd.onclick = async (e) => {
+      e.preventDefault();
+      const u = updateInfo(ST.facts || {});
+      try {
+        if (u.state === "available" && u.version){
+          if (!confirm("Update to " + u.version + " now?\n\nThe player " +
+                       "restarts when it is installed. If the new version " +
+                       "does not start, the board rolls back by itself.")) return;
+          status("Downloading update " + u.version + "…");
+          await fetch("/control?action=update_now", {method: "POST"});
+          watchUpdate();
+          setTimeout(poll, 4000);
+          setTimeout(poll, 15000);
+          setTimeout(poll, 30000);
+        } else {
+          status("Checking the release channel…");
+          await fetch("/control?action=update_check", {method: "POST"});
+          // Report the RESULT in a box that waits for OK. The raw helper
+          // line is about an update run, and a bare "ok: 1.0.1" on a Check
+          // press reads as if something just happened.
+          setTimeout(async () => {
+            try {
+              const d = await (await fetch("/state",
+                                           {cache: "no-store"})).json();
+              const u2 = updateInfo(d.facts || {});
+              if (u2.state === "available" && u2.version)
+                showMessage("v" + u2.version + " is available. Use Update " +
+                            "now to install it.");
+              else if (u2.state === "uptodate")
+                showMessage("The device already has the latest update " +
+                            "installed v" + (u2.current || ""));
+              else if (u2.state === "unset")
+                showMessage("No update channel is configured.");
+              else showMessage("Update check failed: " +
+                               (u2.error || "unknown"), true);
+            } catch (_) { showMessage("No link to the board.", true); }
+          }, 3500);
+          setTimeout(poll, 3000);
+          setTimeout(poll, 8000);
+        }
+      } catch (_) { status("No link to the board", true); }
+    };
+    // REVERT to the previous installed tree. No network, no signature: both
+    // trees came from signed updates; this selects between them.
+    const rev = box.querySelector("#updRevert");
+    if (rev) rev.onclick = async (e) => {
+      e.preventDefault();
+      const prev = String((ST.facts || {}).previous || "");
+      if (!prev) return;
+      if (!confirm("Revert to the previous version (v" + prev + ")?\n\nThe " +
+                   "board restarts.")) return;
+      status("Reverting to v" + prev + "…");
+      try {
+        await fetch("/control?action=update_revert", {method: "POST"});
+        watchUpdate();
+        setTimeout(poll, 4000);
+        setTimeout(poll, 15000);
+      } catch (_) { showMessage("No link to the board.", true); }
+    };
+    // INSTALL UPDATE FILE: a signed bundle for power users. Transport only —
+    // the board verifies the signature exactly like the channel.
+    const upf = box.querySelector("#updFile");
+    if (upf) upf.onchange = async () => {
+      const f = upf.files && upf.files[0];
+      if (!f) return;
+      if (!confirm("Install “" + f.name + "”?\n\nThe board verifies the " +
+                   "file's signature before installing; an unsigned file is " +
+                   "refused.")) { upf.value = ""; return; }
+      status("Uploading " + f.name + "…");
+      try {
+        const r = await (await fetch("/update_upload",
+                                     {method: "POST", body: f})).json();
+        if (r.ok) { watchUpdate(); setTimeout(poll, 4000); }
+        else showMessage("Update refused: " + (r.error || "unknown"), true);
+      } catch (_) { showMessage("Upload failed — no link to the board.", true); }
+      upf.value = "";
+    };
+    inp.onchange = async () => {
+      const f = inp.files && inp.files[0];
+      if (!f) return;
+      if (!confirm("Replace the current settings with “" + f.name + "”?")) {
+        inp.value = "";
+        return;
+      }
+      status("Restoring settings…");
+      try {
+        const r = await (await fetch("/restore", {method: "POST", body: f})).json();
+        if (r.ok) { toast("Settings restored — the app restarts", true); status(""); }
+        else status("Restore refused: " + (r.error || "unknown"), true);
+      } catch (e) { status("Restore failed — no link to the board", true); }
+      inp.value = "";
+      setTimeout(poll, 4000);
+    };
+  }
+}
+
+function fmtUptime(sec){
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+  return h + ":" + String(m).padStart(2, "0") + ":" +
+    String(s % 60).padStart(2, "0");
+}
+
+function paintSignalComparison(f){
+  const box = document.querySelector(".signalCompare");
+  if (!box) return;
+  const active = ["vp", "player"].includes(String(f.mode).toLowerCase());
+  box.hidden = !active;
+  const note = document.querySelector("[data-signal-note]");
+  note.hidden = !active;
+  const rate = value => Number(value).toFixed(3).replace(/\.?0+$/, "");
+  for (const key of ["sourceSignal", "rendererSignal"]){
+    const s = f[key] || {};
+    const row = box.querySelector('[data-signal="' + key + '"]');
+    const put = (field, main, sub) => {
+      const cell = row.querySelector('[data-signal-field="' + field + '"]');
+      cell.textContent = main || "Unknown";
+      if (sub){
+        const detail = document.createElement("span");
+        detail.className = "signalSub";
+        detail.textContent = sub;
+        cell.appendChild(detail);
+      }
+    };
+    put("resolution", s.width > 0 && s.height > 0 ? s.width + "×" + s.height : "");
+    put("container", [s.container, s.codec].filter(Boolean).join(" · "), s.transport);
+    put("hdr", s.hdr);
+    row.querySelector('[data-signal-field="hdr"]').title = s.note || "";
+    put("colour", s.primaries, [s.matrix, s.range].filter(Boolean).join(" · "));
+    put("trc", s.transfer);
+    put("format", s.pixelFormat ? s.pixelFormat.toUpperCase() : "",
+      [s.bitDepth > 0 ? s.bitDepth + "-bit" : "", s.chroma].filter(Boolean).join(" · "));
+    put("rate", key === "rendererSignal"
+      ? (s.refreshRate > 0 ? rate(s.refreshRate) + " Hz" : "")
+      : (s.frameRate > 0 ? rate(s.frameRate) + " fps" : ""));
+  }
+  note.textContent = [box.scrollWidth > box.clientWidth
+    ? "Scroll sideways to compare all signal columns." : "",
+    f.sourceSignal && f.sourceSignal.note,
+    f.rendererSignal && f.rendererSignal.note].filter(Boolean).join(" ");
+}
+
+function paintInfo(f){
+  const set = (k, v) => {
+    const el = document.querySelector('.readout[data-f="' + k + '"]');
+    if (el) el.textContent = v;
+  };
+  if (!document.querySelector('.readout[data-f="mode"]')) return;
+  paintSignalComparison(f);
+  set("profile", f.performanceProfile ||
+    (String(f.mode).toLowerCase() === "vp" ? "Safe acquisition" : "Player settings"));
+  const ratio = (f.ratio || [1, 1])[0];
+  const g = f.grade || [0, 0, 0, 0];
+  const mode = Number(ST.keys["zion.toneMode"]);
+  const src = mode === 2 ? "Auto" : (mode === 1 ? "Manual" : "Off");
+  let nls = "off";
+  if (f.nlsOn){
+    nls = "on";
+    if (Math.abs(Number(ratio) - 1) > 0.002)
+      nls += " · " + Number(ratio).toFixed(2) + "×";
+    if (f.barsArmed) nls += " · bars armed";
+  }
+  set("mode", modeLabel(f));
+  set("frames", Number(f.frames || 0).toLocaleString());
+  set("drops", f.drops === undefined || f.drops < 0 ? "—" : String(f.drops));
+  const dropRow = document.querySelector('.readout[data-f="drops"]').closest(".row");
+  const isVp = String(f.mode).toLowerCase() === "vp";
+  dropRow.querySelector(".lab").textContent = f.dropsEstimated ? "Drops (est.)"
+    : (isVp ? "Capture drops" : "Drops");
+  dropRow.title = f.dropsEstimated
+    ? "Capture timestamp estimate against nominal HDMI rate. Clock drift or jitter can increase this without actual loss; not display repeats."
+    : (isVp ? "Driver no-buffer events since capture restart, including acquisition. Separate from DMA errors and display repeats." : "");
+  const count = v => v === undefined || v < 0 ? "—" : String(v);
+  set("captureErrors", count(f.captureDmaErrors));
+  set("repeats", count(f.displayRepeats));
+  set("presentErrors", count(f.displayFlipErrors) + " flips · " +
+    count(f.displayTimeouts) + " timeouts");
+  for (const key of ["captureErrors", "repeats", "presentErrors"])
+    document.querySelector('.readout[data-f="' + key + '"]').closest(".row")
+      .style.display = isVp ? "" : "none";
+  document.querySelector('.readout[data-f="repeats"]').closest(".row").title =
+    "Unchanged output refreshes between completed page flips, from DRM vblank sequence numbers. Starts at the first completed flip; not a source-frame identity test.";
+  set("signal", f.signal || "—");
+  // What the sink is fed, not what the file holds: "PCM 5.1" or the bitstream
+  // type the user asked for and the output accepted.
+  set("audio", String(f.mode).toLowerCase() === "vp" ? "N/A" : (f.audio || "—"));
+  // The release channel's own words. "unset" is not an error: a box that was
+  // flashed from an image has no channel configured until one is.
+  {
+    let u = {};
+    try { u = JSON.parse(f.update || "{}"); } catch(_) {}
+    const st = u.state || "unset";
+    set("update",
+        st === "available" ? (u.version + " available") :
+        st === "uptodate"  ? "up to date" :
+        st === "error"     ? "channel unreachable" : "no channel");
+  }
+  // The PIPELINE section: one row per stage, from the renderer's own flags.
+  {
+    const p = f.pipe || [];
+    const onoff = (v) => (Number(v) ? "on" : "off");
+    set("p_zc", onoff(p[0]));
+    set("p_km", onoff(p[1]));
+    set("p_dp", p[2] ? Number(p[2]) + "-bit" : "—");
+    set("p_tone", onoff(p[3]));
+    set("p_ml", onoff(p[4]));
+    set("p_dv", onoff(p[5]));
+    set("p_nls", onoff(p[6]));
+    set("p_deb", onoff(p[7]));
+    set("p_dit", onoff(p[8]));
+    set("p_mc", onoff(p[9]));
+  }
+  set("nls", nls);
+  set("grade", f.gradeOn
+    ? src + " · γ " + Number(g[0]).toFixed(2) + " · R " +
+      Number(g[1]).toFixed(2) + " · toe " + Number(g[2]).toFixed(2)
+    : src + " · off");
+
+  const hw = f.hw || {};
+  const t = (v) => (v === undefined || v < 0 ? "—" : Number(v).toFixed(1) + " °C");
+  set("gpu", "Mali-G610 · " + t(hw.gpuTemp) + " · " +
+    (hw.gpuPct || 0) + " % · " + (hw.gpuMHz || 0) + " MHz");
+  // Same order as the GPU row: name · temperature · usage · clock.
+  set("cpu", "RK3588 · " + t(hw.cpuTemp) + " · " +
+    (hw.cpuPct || 0) + " % · " + (hw.cpuMHz || 0) + " MHz");
+  // The present-stage window omits earlier ingress/analysis work and can
+  // overlap it on the GPU. Do not call the difference unused frame budget.
+  {
+    const work = Number(hw.gpuWorkMs);
+    const hzz = Number(f.hz);
+    if (work > 0 && hzz > 0){
+      const allow = 1000 / hzz;
+      set("work", work.toFixed(1) + " ms present · " +
+          allow.toFixed(1) + " ms/frame");
+    } else set("work", "—");
+  }
+
+  // TWO VERSIONS. The product is an OS image, so the number that matters is
+  // the image's build signature — hardware, build time, capabilities and a
+  // content id in one token — plus the application on top of it.
+  set("fw", f.fw || "unknown");
+  set("app", f.app || "—");
+  set("url", f.url || "—");
+  set("uptime", fmtUptime(f.uptime));
+  set("schema", SCHEMA.rows.length + " rows · " +
+    Object.keys(ST.keys || {}).length + " keys");
+}
+
+/* ---------- rows ---------- */
+// Rows whose explanation is a sentence, not a label. Painted under the row.
+const ROW_HINTS = {
+  "out.integerRefresh":
+    "Some AVRs drop HD audio at fractional refresh rates (e.g. 23.976, " +
+    "29.97, 59.94); integer output refresh rates address audio dropouts on " +
+    "this platform."
+};
+
+// Rows the RUNNING CONTENT owns (server "locks" map). The reason is shown on
+// the row itself, per the design rule: the title keeps its name, the value
+// cell says what is actually running plus why, and the full sentence is the
+// hint underneath.
+const LOCK_HINTS = {
+  "postfx.deband":
+    "Debanding is disabled for Dolby Vision Profile 7 titles: the FEL compose " +
+    "already spends the frame budget, and this pass is what would drop frames."
+};
+
+function renderRow(r){
+  const lock = ST.locks && ST.locks[r.key];
+  if (lock){
+    const el = document.createElement("div");
+    el.className = "row k-" + r.kind + " inert locked";
+    el.dataset.k = r.key;
+    el.setAttribute("aria-disabled", "true");
+    const v = Number(lock.value);
+    const shown = r.kind === "bool" ? (v ? "On" : "Off")
+                : r.kind === "combo" ? optLabel(r, v) : fmt(r, v);
+    el.innerHTML = '<span class="lab">' + esc(r.label) +
+      '</span><div class="ctrl"><span class="readout">' + esc(shown) +
+      " — " + esc(lock.reason) + "</span></div>";
+    return el;
+  }
+  const live = isLive(r);
+  const el = document.createElement("div");
+  el.className = "row k-" + r.kind +
+    (r.kind === "slider" ? " slider" : "") + (live ? "" : " inert");
+  el.dataset.k = r.key;
+  if (isPlaybackLocked(r)){
+    el.setAttribute("aria-disabled", "true");
+    el.title = r.key === "zion.mmrLut"
+      ? "Dolby Vision file processing; HDMI is already reshaped by the source"
+      : "Available during media playback";
+  }
+
+  if (r.key === "hdr.toneMapCurve"){
+    el.innerHTML = '<span class="lab">' + esc(r.label) +
+      '</span><div class="ctrl"><span class="readout">Unplugged</span></div>';
+  } else if (r.kind === "slider"){
+    el.innerHTML =
+      '<div class="top"><span class="lab">' + esc(r.label) +
+      '</span><span class="val"></span></div>' +
+      '<input type="range" min="' + r.min + '" max="' + r.max + '" step="' +
+      (r.step || 0.01) + '"' + (live ? "" : " disabled") + '>' +
+      '<div class="mm"><span>' + fmt(r, r.min) + '</span><span>' +
+      fmt(r, r.max) + "</span></div>";
+    const inp = el.querySelector("input");
+    let last = 0;
+    inp.addEventListener("input", () => {
+      el.querySelector(".val").textContent = fmt(r, inp.value);
+      inp.style.setProperty("--p", pct(r, inp.value) + "%");
+      const now = Date.now();
+      if (live && now - last > 110){ last = now; post(r, Number(inp.value), true); }
+    });
+    inp.addEventListener("change", () => {
+      if (live) post(r, Number(inp.value), false);
+    });
+    // DISPLAY TARGET rows accept an EXACT value: click the value cell and type.
+    // A slider cannot express "203 nits" or "0.001" (Windows users asked for
+    // this). Everywhere else the slider's ranges are tiny and this is not
+    // needed.
+    const valEl = el.querySelector(".val");
+    // The display-target block plus SDR display nits (the Windows report named
+    // both values). Everything else keeps the plain slider.
+    const typed = (r.section === "DISPLAY TARGET" || r.key === "hdr.sdrNits");
+    if (typed && valEl){
+      valEl.classList.add("editable");
+      valEl.title = "Click to type an exact value";
+      valEl.onclick = () => {
+        if (!live || valEl.querySelector("input")) return;
+        const cur = Number(ST.keys[r.key]);
+        const ed = document.createElement("input");
+        ed.type = "text";
+        ed.inputMode = "decimal";
+        ed.autocomplete = "off";
+        ed.value = decimals(r) ? cur.toFixed(decimals(r)) : String(cur);
+        valEl.textContent = "";
+        valEl.appendChild(ed);
+        ed.focus();
+        ed.select();
+        let done = false;
+        const finish = (ok) => {
+          if (done) return;
+          done = true;
+          const raw = Number(ed.value);
+          valEl.textContent = "";
+          if (ok && Number.isFinite(raw)){
+            const v = Math.min(r.max, Math.max(r.min, raw));
+            valEl.textContent = fmt(r, v);
+            inp.value = v;
+            inp.style.setProperty("--p", pct(r, v) + "%");
+            post(r, v, false);
+          } else {
+            valEl.textContent = fmt(r, Number(ST.keys[r.key]));
+          }
+        };
+        ed.onkeydown = (e) => {
+          if (e.key === "Enter"){ e.preventDefault(); finish(true); }
+          else if (e.key === "Escape"){ e.preventDefault(); finish(false); }
+        };
+        ed.onblur = () => finish(true);
+      };
+    }
+  } else if (r.kind === "bool"){
+    el.innerHTML = '<span class="lab">' + esc(r.label) +
+      '</span><div class="ctrl"><div class="tog" role="switch" aria-checked="false">' +
+      '<span class="t">OFF</span></div></div>';
+    const sw = el.querySelector(".tog");
+    sw.onclick = () => {
+      if (!live) return;
+      const cur = Number(ST.keys[r.key] || 0);
+      const next = cur ? 0 : 1;
+      sw.classList.toggle("on", next === 1);
+      sw.querySelector(".t").textContent = next ? "ON" : "OFF";
+      sw.setAttribute("aria-checked", next ? "true" : "false");
+      // Optimistic: remember the value we just asked for. Without this a second
+      // tap within one poll interval flips from the STALE value and re-sends
+      // the same number, so the switch and the store disagree and the last
+      // write wins — which is how "Enable ML grade" kept ending up off.
+      ST.keys[r.key] = next;
+      post(r, next, false);
+    };
+  } else if (r.kind === "combo"){
+    el.innerHTML = '<span class="lab">' + esc(r.label) +
+      '</span><div class="ctrl"><div class="combo">' +
+      '<span class="chev prev">‹</span><span class="v"></span>' +
+      '<span class="chev next">›</span></div></div>';
+    const v = el.querySelector(".v");
+    el.querySelector(".prev").onclick = () => { if (live) cycle(r, -1); };
+    el.querySelector(".next").onclick = () => { if (live) cycle(r, 1); };
+    v.onclick = () => { if (live) menu(r, v); };
+  } else if (r.kind === "track" || r.kind === "subtrack"){
+    // The options are the PLAYING FILE's streams, so they come from /state
+    // (facts.tracks), not from the manifest. Empty list = nothing playing.
+    el.innerHTML = '<span class="lab">' + esc(r.label) +
+      '</span><div class="ctrl"><div class="combo wide">' +
+      '<span class="chev prev">‹</span><span class="v"></span>' +
+      '<span class="chev next">›</span></div></div>';
+    const v = el.querySelector(".v");
+    el.querySelector(".prev").onclick = () => { if (live) cycleTrack(r, -1); };
+    el.querySelector(".next").onclick = () => { if (live) cycleTrack(r, 1); };
+    v.onclick = () => { if (live) trackMenu(r, v); };
+  } else if (r.kind === "action"){
+    el.innerHTML = '<span class="lab">' + esc(r.label) +
+      '</span><div class="ctrl"><span class="cta">Run</span></div>';
+    el.querySelector(".cta").onclick = () => {
+      if (live) {
+        if (r.key === "__capFrame") snapshot();
+        else post(r, 1, false);
+      }
+    };
+  } else {
+    el.innerHTML = '<span class="lab">' + esc(r.label) +
+      '</span><div class="ctrl"><span class="readout"></span></div>';
+  }
+  return el;
+}
+
+/* ---------- tracks: options are the file's streams ---------- */
+function tracksFor(r){
+  const t = (ST.facts && ST.facts.tracks) || {audio: [], sub: []};
+  return (r.kind === "track" ? t.audio : t.sub) || [];
+}
+function trackValue(r){ return Number(ST.keys[r.key] || 0); }
+function trackLabel(r, v){
+  const list = tracksFor(r);
+  const hit = list.find(x => Number(x.id) === Number(v));
+  if (hit) return hit.label;
+  if (Number(v) > 0) return "#" + v;
+  return r.kind === "subtrack" ? "Off" : "—";
+}
+function cycleTrack(r, dir){
+  const list = tracksFor(r);
+  const ids = (r.kind === "subtrack" ? [0] : []).concat(list.map(t => Number(t.id)));
+  if (!ids.length) { status("No file playing", true); return; }
+  let i = ids.indexOf(trackValue(r));
+  if (i < 0) i = 0;
+  i = (i + dir + ids.length) % ids.length;
+  post(r, ids[i], false);
+}
+function trackMenu(r, anchor){
+  const list = tracksFor(r);
+  const m = $("#menu");
+  m.innerHTML = "";
+  const add = (label, value, sel) => {
+    const it = document.createElement("div");
+    it.className = "item" + (sel ? " sel" : "");
+    it.innerHTML = "<span>" + esc(label) + "</span>" +
+      (sel ? '<span class="tick">✓</span>' : "");
+    it.onclick = () => { hideMenu(); post(r, value, false); };
+    m.appendChild(it);
+  };
+  if (!list.length){
+    const it = document.createElement("div");
+    it.className = "item sub";
+    it.textContent = "Nothing playing";
+    m.appendChild(it);
+    openMenuAt(anchor);
+    return;
+  }
+  if (r.kind === "subtrack") add("Off", 0, trackValue(r) === 0);
+  for (const t of list) add(t.label, Number(t.id), Number(t.id) === trackValue(r));
+  openMenuAt(anchor);
+}
+
+function cycle(r, dir){
+  if (r.key === "audio.mode" && audioSwitchPending) return;
+  const opts = r.options || [];
+  if (!opts.length) return;
+  const cur = Number(ST.keys[r.key]);
+  let i = opts.findIndex(o => Number(o.value) === cur);
+  if (i < 0) i = 0;
+  i = (i + dir + opts.length) % opts.length;
+  post(r, Number(opts[i].value), false);
+}
+
+/* ---------- combo menu ---------- */
+function menu(r, anchor){
+  if (r.key === "audio.mode" && audioSwitchPending) return;
+  const m = $("#menu");
+  m.innerHTML = "";
+  const cur = Number(ST.keys[r.key]);
+  for (const o of (r.options || [])){
+    const it = document.createElement("div");
+    const sel = Number(o.value) === cur;
+    it.className = "item" + (sel ? " sel" : "");
+    it.innerHTML = "<span>" + esc(o.label || o.value) + "</span>" +
+      (sel ? '<span class="tick">✓</span>' : "");
+    it.onclick = () => { hideMenu(); post(r, Number(o.value), false); };
+    m.appendChild(it);
+  }
+  openMenuAt(anchor);
+}
+function openMenuAt(anchor){
+  const m = $("#menu");
+  m.hidden = false;
+  const b = anchor.getBoundingClientRect();
+  const w = m.offsetWidth, h = m.offsetHeight;
+  let x = Math.min(b.left, innerWidth - w - 10);
+  let y = b.bottom + 6;
+  if (y + h > innerHeight - 10) y = Math.max(10, b.top - h - 6);
+  m.style.left = Math.max(10, x) + "px";
+  m.style.top = y + "px";
+}
+function hideMenu(){ $("#menu").hidden = true; }
+addEventListener("pointerdown", (e) => {
+  const m = $("#menu");
+  if (!m.hidden && !m.contains(e.target) && !e.target.closest(".combo")) hideMenu();
+}, true);
+// A background scroll leaves the fixed-position menu floating away from its
+// combo, so it closes. A scroll INSIDE the menu is the opposite: the track and
+// language lists are longer than the screen, .menu has overflow-y:auto, and
+// the wheel/drag is the only way to reach the rows below the fold. A capturing
+// listener saw those scrolls too, so touching the scrollbar dismissed the menu
+// — "it just disappears and puts me back on the Playback tab".
+addEventListener("scroll", (e) => {
+  const m = $("#menu");
+  if (m.hidden) return;
+  const t = e.target;
+  if (t === m || (t && t.nodeType === 1 && m.contains(t))) return;
+  hideMenu();
+}, true);
+
+/* ---------- presets ---------- */
+// Mirrors Router::in_preset: groups 2-5, an editable kind, never a device row.
+const DEVICE_ROWS = ["hdr.sdrNits", "hdr.maxNits", "hdr.blackNits",
+  "hdr.convertToSdr", "hdr.outputGamut", "hdr.transfer"];
+function isPresetRow(r){
+  if (!r || r.group < 2 || r.group > 5) return false;
+  if (r.key.startsWith("ui.") || r.key.startsWith("hdr.dble")) return false;
+  if (DEVICE_ROWS.indexOf(r.key) >= 0) return false;
+  return r.kind === "bool" || r.kind === "slider" || r.kind === "combo";
+}
+
+function paintPreset(){
+  $("#pnameText").textContent = P.active || "Default";
+  $("#pname").classList.toggle("locked", !!P.locked);
+  $("#pdirty").textContent = P.dirty ? "*" : "";
+  $("#phint").textContent = P.locked ? "read-only" : "";
+  const n = $("#pnotice");
+  n.hidden = !P.locked;
+  if (P.locked)
+    n.textContent = "Default is the locked baseline — picture changes are " +
+      "refused. Create a preset (tap the name) to change anything.";
+}
+
+async function loadPresets(){
+  try{
+    P = await (await fetch("/presets")).json();
+    paintPreset();
+  }catch(e){}
+}
+
+async function presetAction(action, name){
+  try{
+    await fetch("/preset?action=" + action + "&name=" + encodeURIComponent(name),
+                {method: "POST"});
+  }catch(e){ status("No link to the board", true); return; }
+  await loadPresets();
+  await poll();
+  build();
+}
+
+function presetMenu(anchor){
+  const m = $("#menu");
+  m.innerHTML = "";
+  const add = (label, sub, cls, fn) => {
+    const it = document.createElement("div");
+    it.className = "item" + (cls ? " " + cls : "");
+    it.innerHTML = "<span>" + esc(label) + "</span>" +
+      (sub ? '<span class="sub">' + esc(sub) + "</span>" : "");
+    it.onclick = () => { hideMenu(); fn(); };
+    m.appendChild(it);
+  };
+  add("Default", "locked baseline", P.locked ? "sel" : "",
+      () => presetAction("apply", "Default"));
+  for (const n of (P.names || []))
+    add(n, "", n === P.active ? "sel" : "", () => presetAction("apply", n));
+  const sep = document.createElement("div");
+  sep.className = "sep";
+  m.appendChild(sep);
+  add("New preset…", "", "", () => {
+    const name = prompt("New preset name:", "Preset " + ((P.names || []).length + 1));
+    if (name) presetAction("save", name);
+  });
+  if (!P.locked)
+    add("Delete “" + P.active + "”", "", "danger", () => {
+      const doomed = P.active;         // P.active changes with the switch
+      if (!confirm("Delete preset “" + doomed + "”?")) return;
+      // A preset cannot be deleted while it is active: step off first.
+      presetAction("apply", "Default").then(() => presetAction("delete", doomed));
+    });
+  openMenuAt(anchor);
+}
+
+/* ---------- transport (playback) ---------- */
+/* The player child owns the file; the shell answers /control by talking to it
+   over mpv's IPC. The seek strip and the chapter line read /state's transport
+   fields, which the shell publishes from mpv every ~400 ms. */
+const mmss = (s) => {
+  s = Math.max(0, Math.floor(Number(s) || 0));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  return (h ? h + ":" + String(m).padStart(2, "0") : String(m)) + ":" +
+         String(sec).padStart(2, "0");
+};
+/* ---------- command channel ----------
+   THREE LANES, ONE IN FLIGHT EACH. It used to be ONE command in flight for
+   everything, so a slow reply — a seek while mpv was busy decoding, an audio
+   reopen — held every later press in memory with nothing on screen to show
+   it. That is the "the remote is stuck" report: the presses were not lost,
+   they were queued behind a command nobody was waiting on.
+   Now the seek lane, the pause/play lane and the discrete lane (chapter,
+   seekrel, mute, snapshot — order matters there) never wait for each other,
+   and every request has a deadline, so a reply that never comes is dropped
+   and SAID instead of wedging the page. */
+const CTL_COALESCE = new Set(["pause", "play", "seek"]);
+const CTL_TIMEOUT_MS = 6000;
+const ctlInFlight = {seek: 0, pause: 0, discrete: 0};
+const ctlCoalesced = new Map();
+const ctlQueue = [];
+let ctlLast = {ok: true};
+let pauseSeq = 0, pausedUi = false, pauseHoldUntil = 0;
+
+function ctlLane(action){
+  if (action === "seek") return "seek";
+  if (action === "pause" || action === "play") return "pause";
+  return "discrete";
+}
+
+function ctlSend(item, done){
+  const {action, value, resolve, seq} = item;
+  const q = "/control?action=" + encodeURIComponent(action) +
+            (value === undefined ? "" : "&value=" + encodeURIComponent(value));
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), CTL_TIMEOUT_MS);
+  fetch(q, {method: "POST", signal: abort.signal})
+    .then(r => r.json())
+    .then(r => {
+      ctlLast = r;
+      if (!r.ok) status("Player did not take " + action, true);
+      if (action === "pause" || action === "play") applyPaused(r, seq);
+      resolve(r);
+    })
+    .catch(() => {
+      status("No reply from the board — " + action + " dropped", true);
+      ctlLast = {ok: false};
+      resolve({ok: false});
+    })
+    .finally(() => { clearTimeout(timer); done(); });
+}
+
+function ctlDispatch(){
+  for (const [action, item] of ctlCoalesced){
+    const lane = ctlLane(action);
+    if (ctlInFlight[lane]) continue;
+    ctlCoalesced.delete(action);
+    ctlInFlight[lane] = 1;
+    ctlSend(item, () => { ctlInFlight[lane] = 0; ctlDispatch(); });
+  }
+  if (!ctlInFlight.discrete && ctlQueue.length){
+    const item = ctlQueue.shift();
+    ctlInFlight.discrete = 1;
+    ctlSend(item, () => { ctlInFlight.discrete = 0; ctlDispatch(); });
+  }
+}
+function ctl(action, value, seq){
+  return new Promise(resolve => {
+    const item = {action, value, resolve, seq};
+    if (CTL_COALESCE.has(action)) {
+      const prev = ctlCoalesced.get(action);
+      if (prev) prev.resolve({ok: true, superseded: true});
+      ctlCoalesced.set(action, item);
+    } else {
+      ctlQueue.push(item);
+    }
+    ctlDispatch();
+  });
+}
+function paintPlay(){
+  const b = $("#tPlay");
+  if (b) {
+    b.innerHTML = icon(pausedUi ? "play" : "pause");
+    b.setAttribute("aria-label", pausedUi ? "Play" : "Pause");
+  }
+}
+function applyPaused(r, seq){
+  // A reply to an OLDER press must not overwrite a newer click.
+  if (!r || typeof r.paused !== "boolean") return;
+  if (seq !== undefined && seq !== pauseSeq) return;
+  pausedUi = r.paused;
+  pauseHoldUntil = 0;          // the board confirmed: trust /state again
+  paintPlay();
+}
+function paintTransport(f){
+  const bar = $("#transport");
+  const dur = Number(f.duration) || 0;
+  if (!(dur > 0)) { bar.hidden = true; return; }
+  bar.hidden = false;
+  const pos = Number(f.timePos) || 0;
+  // Show the target the user just asked for until the child reports a
+  // position near it — otherwise the bar snaps back to the old time for the
+  // second the seek takes, which reads as "my press was ignored".
+  if (seekPending > 0 && Math.abs(pos - seekPending) <= 1.5) seekPending = 0;
+  if (seekPending > 0 && Date.now() - seekPendingAt > 6000) seekPending = 0;
+  const shown = seekDrag ? dragTarget : (seekPending > 0 ? seekPending : pos);
+  paintSeek(shown, dur);
+  $("#tTime").textContent = mmss(shown);
+  $("#tDur").textContent = mmss(dur);
+  // Until the board confirms, paint the user's intended state; after it, paint
+  // the observed one. A stale /state snapshot must not flip the icon back.
+  if (Date.now() >= pauseHoldUntil) pausedUi = !!f.paused;
+  paintPlay();
+  const n = Number(f.chapterCount) || 0;
+  const ch = Number(f.chapter);
+  const t = f.chapterTitle || "";
+  // No chapters in the container (a BDMV/STREAM .m2ts carries none): the
+  // command can only fail, so the buttons must not pretend otherwise.
+  $("#tPrev").disabled = n <= 0;
+  $("#tNext").disabled = n <= 0;
+  if (n <= 0) { $("#tPrev").title = "No chapters in this file";
+                $("#tNext").title = "No chapters in this file"; }
+  $("#tChap").textContent =
+    n > 0 ? ("Ch " + (ch + 1) + "/" + n + (t ? " · " + t : "")) : "";
+}
+function paintSeek(t, dur){
+  if (!(dur > 0)) dur = 1;
+  const pct = Math.max(0, Math.min(100, 100 * t / dur));
+  $("#tFill").style.width = pct + "%";
+  $("#tThumb").style.left = pct + "%";
+  $("#tBubble").style.left = pct + "%";
+  $("#tBubble").textContent = mmss(t);
+  const strip = $("#tStrip");
+  strip.setAttribute("aria-valuemax", String(Math.round(dur)));
+  strip.setAttribute("aria-valuenow", String(Math.round(t)));
+}
+async function snapshot(){
+  status("Saving screen…");
+  const r = await ctl("snapshot");
+  if (!r.ok || !r.url) { status("Snapshot failed", true); return; }
+  $("#shotImg").src = r.url;
+  $("#shotDl").href = r.url;
+  $("#shot").hidden = false;
+  poll();
+}
+$("#tPrev").onclick = () => ctl("chapter", -1);
+$("#tNext").onclick = () => ctl("chapter", 1);
+$("#tPlay").onclick = () => {
+  // Flip the DESIRED state locally and paint it at once; send the absolute
+  // value (not a toggle) so a duplicate or coalesced request cannot invert it.
+  // The board's reply reconciles the icon.
+  pauseSeq++;
+  pausedUi = !pausedUi;
+  pauseHoldUntil = Date.now() + 2500;
+  paintPlay();
+  ctl("pause", pausedUi ? 1 : 0, pauseSeq);
+};
+$("#tShot").onclick = () => snapshot();
+$("#shotClose").onclick = () => { $("#shot").hidden = true; };
+$("#shot").onclick = (e) => { if (e.target.id === "shot") $("#shot").hidden = true; };
+/* The transport's seek strip. Pointer-down starts a scrub (so a tap jumps and
+   a drag tracks under the finger), release commits ONE absolute seek. */
+let seekDrag = false, dragTarget = 0, seekPending = 0, seekPendingAt = 0;
+function stripTime(e){
+  const r = $("#tStrip").getBoundingClientRect();
+  const dur = Number((ST.facts || {}).duration) || 0;
+  const x = Math.max(0, Math.min(r.width, e.clientX - r.left));
+  return { t: dur * x / (r.width || 1), x };
+}
+{
+  const s = $("#tStrip");
+  s.addEventListener("pointerdown", (e) => {
+    const g = stripTime(e);
+    seekDrag = true; dragTarget = g.t;
+    s.classList.add("drag");
+    try { s.setPointerCapture(e.pointerId); } catch(_) {}
+    paintSeek(g.t, Number((ST.facts || {}).duration) || 0);
+    $("#tTime").textContent = mmss(g.t);
+    e.preventDefault();
+  });
+  s.addEventListener("pointermove", (e) => {
+    if (!seekDrag) return;
+    const g = stripTime(e);
+    dragTarget = g.t;
+    paintSeek(g.t, Number((ST.facts || {}).duration) || 0);
+    $("#tTime").textContent = mmss(g.t);
+  });
+  const end = async (e) => {
+    if (!seekDrag) return;
+    seekDrag = false;
+    s.classList.remove("drag");
+    const t = dragTarget;
+    seekPending = t; seekPendingAt = Date.now();
+    try { await ctl("seek", Math.round(t)); } catch(_) {}
+    poll();
+  };
+  s.addEventListener("pointerup", end);
+  s.addEventListener("pointercancel", end);
+  s.addEventListener("keydown", (e) => {
+    const step = e.shiftKey ? 60 : 5;
+    if (e.key === "ArrowLeft") { ctl("seekrel", -step); e.preventDefault(); }
+    if (e.key === "ArrowRight") { ctl("seekrel", step); e.preventDefault(); }
+  });
+}
+$("#tBack").onclick = () => { seekPending = 0; ctl("seekrel", -5); };
+$("#tFwd").onclick = () => { seekPending = 0; ctl("seekrel", 5); };
+
+/* ---------- mode: Video Processor <-> Player ---------- */
+async function setMode(v){
+  try{ await fetch("/control?action=mode&value=" + v, {method: "POST"}); }
+  catch(e){ status("No link to the board", true); }
+  // The handover tears down one pipeline and starts the other; refresh after
+  // it has had time to settle.
+  setTimeout(poll, 900);
+  setTimeout(poll, 3000);
+}
+function paintMode(f){
+  const m = String(f.mode || "").toLowerCase();
+  const vp = $("#mVP"), pl = $("#mPlayer");
+  if (vp) vp.classList.toggle("on", m === "vp");
+  if (pl) pl.classList.toggle("on", m === "home" || m === "player");
+}
+$("#mVP").onclick = () => setMode(0);
+$("#mPlayer").onclick = modeHome;
+// Home from the remote (rail tab) and from the mode bar: if a file is playing,
+// stop and ask first; otherwise go straight to the library. The mode is the
+// test, not duration: in the first seconds of a file duration is still 0, and
+// keying off it sent the button down the "no playback" path instead of the
+// confirmation.
+function playing(){ return inPlayerMode(ST.facts); }
+function remoteHome(){
+  if (playing()) { $("#homeConfirm").hidden = false; return; }
+  return remoteSend("home");
+}
+function modeHome(){
+  if (playing()) { $("#homeConfirm").hidden = false; return; }
+  return setMode(1);
+}
+$("#homeYes").onclick = () => {
+  $("#homeConfirm").hidden = true;
+  remoteSend("home_confirm");
+  setTimeout(poll, 1500);
+  setTimeout(poll, 4000);
+};
+$("#homeNo").onclick = () => { $("#homeConfirm").hidden = true; };
+$("#homeConfirm").onclick = (e) => {
+  if (e.target.id === "homeConfirm") $("#homeConfirm").hidden = true;
+};
+// The acknowledgement box: OK (or the backdrop) closes it.
+$("#msgOk").onclick = () => { $("#msgBox").hidden = true; };
+$("#msgBox").onclick = (e) => {
+  if (e.target.id === "msgBox") $("#msgBox").hidden = true;
+};
+
+/* ---------- remote view (rail tab) ---------- */
+function rbtn(symbol, sub, act, val, cls){
+  const label = act === "vol" ? (Number(val) < 0 ? "Volume down" : "Volume up") :
+    (sub || "OK");
+  return '<button class="rbtn' + (cls ? " " + cls : "") + '" data-r="' + act +
+    '" aria-label="' + esc(label) + '"' +
+    (val !== undefined ? ' data-v="' + val + '"' : "") + ">" +
+    (symbol === "OK" ? "OK" : icon(symbol)) +
+    (sub ? '<span class="k">' + sub + "</span>" : "") + "</button>";
+}
+function renderRemote(body){
+  body.innerHTML =
+    '<div class="remote">' +
+      '<div class="rstatus" id="rstatus">—</div>' +
+      '<div class="rpad">' +
+        "<span></span>" + rbtn("up", "UP", "up") + "<span></span>" +
+        rbtn("left", "LEFT", "left") + rbtn("OK", "", "ok", undefined, "ok") +
+        rbtn("right", "RIGHT", "right") +
+        "<span></span>" + rbtn("down", "DOWN", "down") + "<span></span>" +
+      "</div>" +
+      // INFO/OSD removed as a feature: the button is GONE from the remote.
+      '<div class="rrow r2">' + rbtn("back", "BACK", "back") +
+        rbtn("home", "HOME", "home_press") + "</div>" +
+      // No chapter/seek/play row here: while a file plays, the transport bar
+      // above this view already carries exactly those keys at a bigger size.
+      // Two copies of the same controls on one screen was the clutter.
+      '<div class="rrow r3">' + rbtn("volumeDown", "VOL", "vol", "-5") +
+        rbtn("mute", "MUTE", "mute") + rbtn("volumeUp", "VOL", "vol", "5") + "</div>" +
+      '<div class="rrow r3">' + rbtn("stop", "STOP", "stop") +
+        rbtn("download", "PNG", "snapshot") +
+        rbtn("settings", "SETTINGS", "settings") + "</div>" +
+      // Library housekeeping: drop the card under the TV's highlight from the
+      // library (test files, discs never wanted), or bring them all back. The
+      // list lives beside the media index, so a rescan cannot undo it.
+      '<div class="rrow r2">' + rbtn("hide", "HIDE SELECTED", "hide_item") +
+        rbtn("restore", "RESTORE HIDDEN", "unhide_all") + "</div>" +
+      '<div class="rhint">Navigation drives the TV screen. The settings tabs ' +
+        'stay in the rail; this tab is the remote.</div>' +
+    "</div>";
+  for (const b of body.querySelectorAll("[data-r]"))
+    b.onclick = () => remoteAct(b.dataset.r, b.dataset.v);
+}
+async function remoteAct(name, val){
+  if (!remoteEnabled(name, ST.facts)){
+    status(remoteUnavailableReason(name), true);
+    return;
+  }
+  if (name === "settings"){
+    // SYSTEM's rows now live in DEVICE; a remembered SYSTEM tab maps there.
+    TAB = (lastSettingsTab === SYSTEM_GROUP) ? INFO_TAB : lastSettingsTab;
+    build();
+    return;
+  }
+  if (name === "home_press") return remoteHome();
+  // PNG from the remote pad must OPEN the saved screen, not just fire the
+  // command: the transport's ⤓ PNG is only on screen while a file plays, and
+  // the dashboard (Home, TV Shows, the wizard) has no transport bar at all.
+  if (name === "snapshot") return snapshot();
+  // INFO is the BOARD's decision, never this tab's. Gating it on the page's
+  // cached facts meant a stale tab silently dropped the press, or answered
+  // "needs a title playing" while the HDMI input was live. The shell accepts
+  // INFO on the HDMI input and in the player, and ignores it on Home — so
+  // send it and let the shell answer.
+  if (name === "info") return remoteSend(name);
+  if (name === "stop"){
+    // STOP asks the same question Home does — stopping is the same act, and it
+    // throws away the session, so it gets the same confirmation instead of
+    // ending the film the moment a thumb lands on it. Nothing playing: no-op.
+    if (playing()) { $("#homeConfirm").hidden = false; return; }
+    return remoteSend("stop");
+  }
+  if (name === "pp"){
+    const f = ST.facts || {};
+    return remoteSend("pause", f.paused ? 0 : 1);
+  }
+  return remoteSend(name, val);
+}
+async function remoteSend(name, val){
+  try{
+    const q = "/control?action=" + encodeURIComponent(name) +
+      (val === undefined || val === null ? "" : "&value=" + encodeURIComponent(val));
+    const r = await (await fetch(q, {method: "POST"})).json();
+    if (!r.ok) status("Remote: " + name + " not accepted", true);
+    setTimeout(poll, 300);
+  }catch(e){ status("No link to the board", true); }
+}
+// One vocabulary for the whole page: the box is either showing the HDMI input
+// or the library. "VP" and "Player" are the engine's words and never reach the
+// user.
+function modeLabel(f){
+  const m = String((f && f.mode) || "").toLowerCase();
+  if (m === "vp") return "HDMI Input";
+  if (m === "player") return "Playing";
+  if (m === "home") return "Home";
+  return f && f.mode ? f.mode : "—";
+}
+function paintRemote(f){
+  const el = $("#rstatus");
+  if (!el) return;
+  const mode = modeLabel(f);
+  const dur = Number(f.duration) || 0;
+  let s = mode;
+  if (dur > 0)
+    s += " · " + (f.paused ? "Paused" : "Playing") + " · " +
+         mmss(f.timePos) + " / " + mmss(dur);
+  else if (String((f.mode || "")).toLowerCase() === "vp")
+    s += f.fps > 0 ? " · " + Math.round(f.fps) + " fps" : " · no signal";
+  el.textContent = s;
+  for (const b of document.querySelectorAll("[data-r]")){
+    b.disabled = !remoteEnabled(b.dataset.r, f);
+    b.title = b.disabled ? remoteUnavailableReason(b.dataset.r) : "";
+  }
+  // Chapter keys follow the file: a container without chapter marks gets them
+  // disabled instead of a command that can only fail.
+  const n = Number(f.chapterCount) || 0;
+  document.querySelectorAll('[data-r="chapter"]').forEach((b) => {
+    b.disabled = n <= 0;
+    b.title = n > 0 ? (b.textContent.trim() + " chapter") : "No chapters in this file";
+  });
+}
+
+function remoteEnabled(action, facts){
+  const mode = String((facts || {}).mode || "").toLowerCase();
+  if (["up", "down", "left", "right", "ok", "back", "hide_item", "unhide_all"]
+      .includes(action)) return mode === "home";
+  if (action === "vol" || action === "mute") return mode === "player";
+  // INFO is always offered: the shell owns the mode and refuses it on Home.
+  // A page-side gate only ever goes stale and eats the press.
+  if (action === "info") return true;
+  if (action === "stop") return mode === "vp" || mode === "player";
+  return true;
+}
+function remoteUnavailableReason(action){
+  if (action === "vol" || action === "mute")
+    return "Available during media playback; HDMI audio is controlled by the source/receiver";
+  if (action === "info" || action === "stop") return "No active source";
+  return "Available on the Home/library screen";
+}
+
+/* ---------- server ---------- */
+async function post(r, value, quiet){
+  if (isPlaybackLocked(r)){
+    hideMenu();
+    status("Available during media playback", true);
+    paintValues();
+    return;
+  }
+  if (P.locked && isPresetRow(r)){
+    status("Default is read-only — create a preset to save changes", true);
+    paintValues();
+    return;
+  }
+  const audioSwitch = r.key === "audio.mode";
+  if (audioSwitch && audioSwitchPending) return;
+  if (audioSwitch){
+    audioSwitchPending = true;
+    audioSwitchVersion++;
+    status("Switching audio…");
+    paintValues();
+  } else {
+    HOLD.set(r.key, Date.now() + 1400);
+  }
+  const body = "key=" + encodeURIComponent(r.key) + "&value=" +
+    encodeURIComponent(value);
+  try{
+    const res = await (await fetch("/action", {method:"POST", body})).json();
+    if (res.result === -4){
+      status("Default is read-only — create a preset to save changes", true);
+      paintValues();
+    } else if (res.result !== 0){
+      status((res.result === -5 ? "Could not switch: " :
+              res.result === -3 ? "Not wired yet: " : "Refused: ") + r.label, true);
+      paintValues();
+    } else {
+      ST.keys[r.key] = res.value;
+      if (!quiet) status(r.label + " = " + valueText(r, res.value));
+      paintValues();
+    }
+  }catch(e){ status("No link to the board", true); }
+  finally {
+    if (audioSwitch){
+      audioSwitchPending = false;
+      audioSwitchVersion++;
+      await poll();
+      paintValues();
+    }
+  }
+}
+function valueText(r, v){
+  if (r.kind === "bool") return Number(v) ? "on" : "off";
+  if (r.kind === "combo") return optLabel(r, v);
+  return fmt(r, v);
+}
+let statusT = 0, toastT = 0;
+// A message that STAYS until acknowledged. Used where the user asked a
+// question (Check now) or where something finished (update installed/rolled
+// back) — a fading toast is wrong for those.
+function showMessage(text, err){
+  const box = document.getElementById("msgBox");
+  const t = document.getElementById("msgText");
+  if (!box || !t) { status(text, err); return; }
+  t.textContent = text || "";
+  t.className = "hctext" + (err ? " err" : "");
+  box.hidden = false;
+}
+
+// Follow an update/revert through the updater's own phase lines. Stops at a
+// terminal line and turns it into an acknowledged message.
+function watchUpdate(){
+  let n = 0;
+  const tick = async () => {
+    let txt = "";
+    try {
+      const r = await (await fetch("/update_status", {cache: "no-store"})).json();
+      txt = (r && r.status) || "";
+      if (txt && txt !== "starting") status(txt);
+    } catch (_) { /* the shell is restarting; it comes back */ }
+    if (/^ok: reverted to /.test(txt))
+      showMessage("Reverted to " + txt.replace(/^ok: reverted to /, "") + ".");
+    else if (/^ok:/.test(txt))
+      showMessage("Update installed " + txt.replace(/^ok:\s*/, "") + ".");
+    else if (/^failed:/.test(txt))
+      showMessage(txt.replace(/^failed:\s*/, ""), true);
+    if (!/^(ok|failed):/.test(txt) && ++n < 90) setTimeout(tick, 2000);
+  };
+  setTimeout(tick, 1200);
+}
+
+function status(text, err){
+  const el = $("#status");   // the footer line is gone; the toast is the channel
+  if (el){
+    el.textContent = text;
+    el.className = "status" + (err ? " err" : "");
+    clearTimeout(statusT);
+    statusT = setTimeout(() => { el.textContent = ""; el.className = "status"; },
+      err ? 4000 : 1600);
+  }
+  // The same sentence where the eye is (see .toast above).
+  const t = $("#toast");
+  if (t){
+    t.textContent = text || "";
+    t.className = "toast" + (err ? " err" : "") + (text ? " show" : "");
+    clearTimeout(toastT);
+    if (text) toastT = setTimeout(() => { t.className = "toast"; },
+                                 err ? 4000 : 2200);
+  }
+}
+
+// Toast is the transient acknowledgement. The page has one channel for it
+// (status, which drives #toast and the footer line); this alias exists because
+// the success paths read better as toast("…", true). Without it the call threw
+// inside the try after the request had already succeeded, and the catch
+// reported "No link to the board" — e.g. saving the device name.
+function toast(text, err){ status(text, err); }
+
+async function poll(){
+  const audioVersion = audioSwitchVersion;
+  let st;
+  try{ st = await (await fetch("/state")).json(); }
+  catch(e){ $("#dot").classList.add("off"); return; }
+  // The preset cursor and its autosave marker, a quarter as often as values.
+  if ((polls++ % 4) === 0) loadPresets();
+  const hadKeys = known;
+  const modeChanged = inPlayerMode(ST.facts) !== inPlayerMode(st.facts);
+  if ((audioSwitchPending || audioVersion !== audioSwitchVersion) &&
+      ST.keys && st.keys)
+    st.keys["audio.mode"] = ST.keys["audio.mode"];
+  ST = st;
+  const before = UNWIRED.size;
+  UNWIRED = new Set(st.unwired || []);
+  known = true;
+  if (!hadKeys || (before === 0 && UNWIRED.size > 0) || modeChanged){
+    if (modeChanged) hideMenu();
+    build();
+  }
+  paintFacts(st.facts || {});
+  paintTransport(st.facts || {});
+  paintMode(st.facts || {});
+  paintRemote(st.facts || {});
+  paintValues();
+}
+
+/* ---------- Wi-Fi (DEVICE ▸ NETWORK) ------------------------------------
+   The board owns the credentials; the page only ever sends a password and
+   reads back NetworkManager's answer through /state. The join runs on the
+   box, and a watchdog there restores the previous network if the new one
+   does not come up — which is the only thing that can rescue a user whose
+   phone was browsing over the Wi-Fi being changed. */
+let wifiPickSsid = "";
+let wifiTrying = false;
+
+function wifiNode(id){ return document.getElementById(id); }
+
+async function wifiScan(){
+  const list = wifiNode("wifiList");
+  if (!list) return;
+  list.hidden = false;
+  list.innerHTML = '<div class="row info"><span class="lab">Scanning…</span></div>';
+  status("Scanning for networks…");
+  try {
+    const j = await (await fetch("/wifi/scan")).json();
+    if (j.error){
+      list.innerHTML = '<div class="row info"><span class="lab">Scan failed — ' +
+        esc(j.error) + "</span></div>";
+      status("");
+      return;
+    }
+    const nets = j.networks || [];
+    list.innerHTML = "";
+    if (!nets.length)
+      list.innerHTML = '<div class="row info"><span class="lab">No networks found</span></div>';
+    for (const n of nets){
+      const el = document.createElement("div");
+      el.className = "row info wifinet";
+      el.innerHTML = '<span class="lab">' + esc(n.ssid) + '</span>' +
+        '<div class="ctrl">' + (n.sec ? '<span class="wifilock">🔒</span>' : "") +
+        '<span class="wifisig">' + Number(n.signal || 0) + "%</span></div>";
+      el.onclick = () => {
+        wifiPickSsid = n.ssid;
+        wifiNode("wifiJoin").hidden = false;
+        wifiNode("wifiJoinSsid").textContent = n.ssid;
+        wifiNode("wifiPsk").value = "";
+        wifiNode("wifiPsk").focus();
+      };
+      list.appendChild(el);
+    }
+    status("");
+  } catch(e){ status("No link to the board", true); }
+}
+
+async function wifiConnect(ssid){
+  if (!ssid) return;
+  const psk = wifiNode("wifiPsk").value;
+  if (!psk){ status("Enter the network password", true); return; }
+  status("Joining " + ssid + "…");
+  wifiTrying = true;
+  try {
+    const j = await (await fetch("/wifi/connect", {method: "POST",
+      body: "ssid=" + encodeURIComponent(ssid) + "&psk=" + encodeURIComponent(psk)})).json();
+    if (!j.ok){
+      status("Wi-Fi: " + (j.error || "could not start the join"), true);
+      wifiTrying = false;
+      return;
+    }
+    wifiNode("wifiJoin").hidden = true;
+    wifiNode("wifiHintSsid").textContent = ssid;
+    wifiNode("wifiHint").hidden = false;
+  } catch(e){
+    // The link can drop mid-request when the board itself switches networks.
+    // Not a failure yet: the watchdog and the next poll decide.
+    wifiNode("wifiHint").hidden = false;
+  }
+  setTimeout(poll, 1500);
+  setTimeout(poll, 4000);
+  setTimeout(poll, 9000);
+}
+
+async function wifiForget(){
+  const w = ((ST && ST.facts) || {}).wifi || {};
+  if (!w.ssid){ status("Not connected to Wi-Fi", true); return; }
+  if (!confirm("Forget “" + w.ssid + "”?")) return;
+  try {
+    const j = await (await fetch("/wifi/forget", {method: "POST",
+      body: "ssid=" + encodeURIComponent(w.ssid)})).json();
+    status(j.ok ? "Network forgotten" : ("Wi-Fi: " + (j.error || "could not forget")),
+      !j.ok);
+  } catch(e){ status("No link to the board", true); }
+  setTimeout(poll, 1500);
+}
+
+function paintWifi(f){
+  const box = wifiNode("wifiSect");
+  if (!box) return;
+  const w = (f && f.wifi) || {};
+  const present = Number(w.present) > 0;
+  box.hidden = !present;
+  if (!present) return;
+  const st = String(w.state || "");
+  wifiNode("wifiState").textContent =
+    st === "connected"   ? "Connected" :
+    st === "connecting"  ? "Connecting…" :
+    st === "disconnected"? "Not connected" :
+    st === "unavailable" ? "Unavailable" : (st || "—");
+  wifiNode("wifiSsid").textContent = w.ssid || "—";
+  wifiNode("wifiIp").textContent = w.ip || "—";
+  wifiNode("wifiSig").textContent =
+    Number(w.signal) ? Number(w.signal) + "%" : "—";
+  // The join's own verdict, written by the scripts. Only speak once per
+  // attempt: the page polls every second and would otherwise repeat it.
+  const pend = String(w.pending || "");
+  if (pend.indexOf("failed:") === 0){
+    if (wifiTrying){ status("Wi-Fi: " + pend.slice(7), true); wifiTrying = false; }
+  } else if (pend === "reverted"){
+    if (wifiTrying){
+      status("Could not join — the previous network is back", true);
+      wifiTrying = false;
+    }
+  } else if (pend === "connected"){
+    if (wifiTrying){ toast("Wi-Fi connected", true); status(""); wifiTrying = false; }
+    const hint = wifiNode("wifiHint");
+    if (hint) hint.hidden = true;
+  }
+}
+
+/* ---------- SOURCES (typed, in PLAYBACK) --------------------------------
+   The form is built from /source_types.json: a type entry names its fields, so
+   adding an integration (NFS, Plex, …) is a manifest entry plus a branch in the
+   root helper — not a new form or a new storage format here. */
+let SRC_TYPES = null;
+
+function srcType(){
+  const sel = document.getElementById("srcType");
+  if (!sel) return {};
+  return SRC_TYPES ? (SRC_TYPES.find(t => t.id === sel.value) || {}) : {};
+}
+
+function renderSourceFields(){
+  const box = document.getElementById("srcFields");
+  if (!box) return;
+  const t = srcType();
+  box.innerHTML = "";
+  // PLEX IS LINKED, NOT TYPED. A token is not something a person should have
+  // to find in a server: picking Plex swaps the fields for the PIN flow, and
+  // its own Add button disappears because Claim does the adding.
+  const addBtn = document.getElementById("srcAddBtn");
+  if (t.id === "plex"){
+    if (addBtn) addBtn.style.display = "none";
+    // THE SERVER NAMES ITSELF. Asking for a label here produced exactly the
+    // kind of avoidable mistake a form should prevent: a typed name that has
+    // to match a rule the user cannot see. Plex supplies its own name and the
+    // board sanitises it.
+    const row = document.getElementById("srcNameRow");
+    if (row) row.hidden = true;
+    const nh = document.getElementById("srcE_name");
+    if (nh) nh.hidden = true;
+    renderPlexLink(box);
+    return;
+  }
+  if (addBtn) addBtn.style.display = "";
+  {
+    const row = document.getElementById("srcNameRow");
+    if (row) row.hidden = false;
+  }
+  for (const f of (t.fields || [])){
+    const el = document.createElement("div");
+    el.className = "row info wifirow";
+    const id = "srcF_" + f.k;
+    if (f.bool){
+      el.innerHTML = '<span class="lab">' + esc(f.label) + '</span>' +
+        '<div class="ctrl"><input id="' + id + '" type="checkbox"' +
+        (f.default ? " checked" : "") + ' style="width:auto"></div>';
+    } else {
+      el.innerHTML = '<span class="lab">' + esc(f.label) + '</span>' +
+        '<div class="ctrl"><input id="' + id + '"' +
+        (f.secret ? ' type="password"' : "") +
+        ' autocomplete="off" spellcheck="false"' +
+        (f.ph ? ' placeholder="' + esc(f.ph) + '"' : "") + '></div>';
+    }
+    box.appendChild(el);
+    if (!f.bool){
+      // The rule for THIS field, shown as the user types it. Empty unless the
+      // value breaks it (see validateSrcForm).
+      const hint = document.createElement("div");
+      hint.className = "fhint";
+      hint.id = "srcE_" + f.k;
+      hint.hidden = true;
+      box.appendChild(hint);
+    }
+  }
+  validateSrcForm();
+}
+
+/* WHAT A VALID SOURCE LOOKS LIKE, FIELD BY FIELD. Every one of these was a
+   round trip to the board that answered "refused" before; the rule is cheap to
+   state up front, so state it. Empty means "no problem". */
+function srcFieldError(k, raw){
+  const v = (raw || "").trim();
+  if (k === "name"){
+    if (!v) return "A name is required";
+    if (!/^[A-Za-z0-9_-]{1,24}$/.test(v))
+      return "1-24 letters, digits, - or _ (no spaces: this becomes a folder name)";
+    return "";
+  }
+  if (k === "server"){
+    if (!v) return "The server is required";
+    if (/\s/.test(v)) return "No spaces in the server name";
+    if (/^[a-z]+:\/\//i.test(v)) return "Just the host — drop smb:// or https://";
+    if (v.includes("/")) return "Just the host (e.g. 192.168.1.10), not a path";
+    return "";
+  }
+  if (k === "share"){
+    if (!v) return "The share name is required";
+    if (/^[\\/]/.test(v)) return "Just the share name (e.g. Movies), not a path";
+    return "";
+  }
+  if (k === "export"){
+    if (!v) return "The export path is required";
+    if (!v.startsWith("/")) return "An NFS export is a path on the server: it starts with /";
+    return "";
+  }
+  return "";   // user, pass, domain: optional, and a blank user means guest
+}
+
+function validateSrcForm(force){
+  const t = srcType();
+  if (!t || t.id === "plex") return true;   // the link flow validates itself
+  const problems = [];
+  const mark = (el, hintId, key, msg) => {
+    if (!el) return;
+    // Quiet until the user has touched the field (or pressed Add): a fresh
+    // empty form must not open covered in red.
+    const show = !!msg && (force || SRC_TOUCHED.has(key));
+    el.classList.toggle("fieldbad", show);
+    const h = document.getElementById(hintId);
+    if (h){ h.textContent = show ? msg : ""; h.hidden = !show; }
+    if (msg) problems.push({ el, msg });
+  };
+  const nameEl = document.getElementById("srcName");
+  mark(nameEl, "srcE_name", "name", srcFieldError("name", nameEl ? nameEl.value : ""));
+  for (const f of (t.fields || [])){
+    if (f.bool) continue;
+    const el = document.getElementById("srcF_" + f.k);
+    mark(el, "srcE_" + f.k, f.k, srcFieldError(f.k, el ? el.value : ""));
+  }
+  const btn = document.getElementById("srcAddBtn");
+  if (btn) btn.disabled = problems.length > 0;
+  return problems.length === 0;
+}
+
+// Which fields the user has actually edited, so guidance appears when it is
+// useful and not before.
+let SRC_TOUCHED = new Set();
+function srcTouched(ev){
+  const id = ev && ev.target && ev.target.id ? ev.target.id : "";
+  if (id === "srcName") SRC_TOUCHED.add("name");
+  else if (id.startsWith("srcF_")) SRC_TOUCHED.add(id.slice(5));
+  validateSrcForm();
+}
+
+async function loadSourceTypes(){
+  if (!SRC_TYPES){
+    try { SRC_TYPES = (await (await fetch("/source_types.json")).json()).types || []; }
+    catch(e){ SRC_TYPES = []; }
+  }
+  const sel = document.getElementById("srcType");
+  if (!sel) return;
+  sel.innerHTML = "";
+  for (const t of SRC_TYPES){
+    const o = document.createElement("option");
+    o.value = t.id;
+    o.textContent = t.label + (t.enabled ? "" : " — planned");
+    o.disabled = !t.enabled;
+    sel.appendChild(o);
+  }
+  const first = SRC_TYPES.find(t => t.enabled);
+  if (first) sel.value = first.id;
+  sel.onchange = renderSourceFields;
+  renderSourceFields();
+}
+
+/* ---------- PLEX LINKING (PIN flow) -------------------------------------
+   The board asks plex.tv for a 4-character code; the user types it at
+   plex.tv/link. Code only, no QR: this page is normally open on the phone in
+   the user's hand, and you cannot scan a code with the screen that shows it.
+   The board polls plex.tv itself and keeps the token — this page only ever
+   sees the code and the server list. No password passes through here. */
+let PLEX_POLL = null;
+function plexStopPoll(){ if (PLEX_POLL){ clearInterval(PLEX_POLL); PLEX_POLL = null; } }
+
+function renderPlexLink(box){
+  plexStopPoll();
+  const el = document.createElement("div");
+  el.className = "rows";
+  el.innerHTML =
+    '<div class="row info"><span class="lab"></span><div class="ctrl">' +
+      '<a class="dl" href="#" id="plexLinkBtn">Link with Plex</a></div></div>' +
+    '<div id="plexLinkBox" hidden>' +
+      '<div class="row info"><span class="lab">Code</span><div class="ctrl">' +
+        '<span class="readout" id="plexCode" ' +
+        'style="font-size:24px;letter-spacing:5px;font-weight:700;' +
+        'user-select:all;-webkit-user-select:all"></span>' +
+      '</div></div>' +
+      '<div class="row info"><span class="lab">Open</span><div class="ctrl">' +
+        '<a class="dl" href="https://plex.tv/link" target="_blank" ' +
+        'rel="noopener" id="plexOpen">plex.tv/link</a></div></div>' +
+      '<div class="wifinote">Enter the code there, signed in to the Plex ' +
+      'account that owns the server. The account is linked on the board — ' +
+      'your password is never entered here.</div>' +
+      '<div id="plexServers"></div>' +
+      '<div class="wifinote" id="plexState"></div>' +
+    '</div>';
+  box.appendChild(el);
+  el.querySelector("#plexLinkBtn").onclick = async (e) => {
+    e.preventDefault();
+    el.querySelector("#plexLinkBox").hidden = false;
+    el.querySelector("#plexState").textContent = "Contacting Plex…";
+    try {
+      const r = await (await fetch("/plex/link", {method: "POST"})).json();
+      if (!r.ok){ status("The board could not start the Plex link", true); return; }
+      plexStopPoll();
+      PLEX_POLL = setInterval(() => pollPlex(el), 2000);
+      pollPlex(el);
+    } catch(_) { status("No link to the board", true); }
+  };
+}
+
+async function pollPlex(el){
+  if (!el.isConnected){ plexStopPoll(); return; }   // left the section
+  const codeEl = el.querySelector("#plexCode");
+  const stEl = el.querySelector("#plexState");
+  const srv = el.querySelector("#plexServers");
+  let s;
+  try { s = await (await fetch("/plex/link/status", {cache: "no-store"})).json(); }
+  catch(_) { return; }
+  if (s.code) codeEl.textContent = s.code;
+  if (s.state === "starting") stEl.textContent = "Contacting Plex…";
+  else if (s.state === "waiting")
+    stEl.textContent = "Waiting for approval at plex.tv/link…";
+  else if (s.state === "linked"){
+    plexStopPoll();
+    stEl.textContent = "Linked. Pick the server to add to the library:";
+    srv.innerHTML = "";
+    (s.servers || []).forEach((v, i) => {
+      const row = document.createElement("div");
+      row.className = "row info";
+      row.innerHTML = '<span class="lab">' + esc(v.name) + '</span>' +
+        '<div class="ctrl"><a class="dl" href="#">Add this server</a></div>';
+      row.querySelector("a").onclick = (e) => { e.preventDefault(); plexClaim(i); };
+      srv.appendChild(row);
+    });
+  } else if (s.state === "expired" || s.state === "error"){
+    plexStopPoll();
+    stEl.textContent = s.error || "The link expired — press Link with Plex again.";
+  }
+}
+
+async function plexClaim(index){
+  // No name from here: the board names the source after the Plex server.
+  status("Adding the Plex source…");
+  try {
+    const r = await (await fetch("/plex/claim?index=" + index,
+                                 {method: "POST"})).json();
+    if (!r.ok){
+      status("The board refused the Plex source" +
+             (r.error ? ": " + r.error : ""), true);
+      return;
+    }
+    plexStopPoll();
+    closeSourceModal();
+    status(r.synced === false
+           ? "Plex source added — it could not be synced yet"
+           : "Plex source added — library updated");
+    setTimeout(loadSources, 3000);
+    setTimeout(loadSources, 8000);
+  } catch(_) { status("No link to the board", true); }
+}
+
+// Which sources exist is the list; adding one is a modal (openSourceModal).
+
+function renderSources(body, open){
+  const box = document.createElement("div");
+  box.className = "sect";
+
+  const head = document.createElement("div");
+  head.className = "shead";
+  head.innerHTML = '<span class="chev">' + (open ? "▼" : "▶") +
+    '</span><span class="t">SOURCES</span>';
+  head.onclick = () => {
+    OPEN[TAB] = open ? null : "Sources";
+    build();
+  };
+  box.appendChild(head);
+
+  if (open){
+    const list = document.createElement("div");
+    list.className = "rows";
+    list.innerHTML =
+      '<div class="subhead">YOUR SOURCES</div>' +
+      '<div id="srcList"></div>' +
+      '<div class="row info"><span class="lab"></span><div class="ctrl">' +
+        '<a class="dl" href="#" id="srcArt">Re-acquire posters</a> ' +
+        '<a class="dl" href="#" id="srcIndex">Index now</a></div></div>';
+    box.appendChild(list);
+
+    const addRow = document.createElement("div");
+    addRow.className = "rows";
+    addRow.innerHTML =
+      '<div class="row info"><span class="lab"></span><div class="ctrl">' +
+        '<a class="dl" href="#" id="srcAddOpen">＋ Add a source…</a>' +
+      '</div></div>';
+    box.appendChild(addRow);
+
+    // NUCLEAR, AND FENCED — and LAST, below Add a source: it throws away every
+    // title with its progress, so it must sit at the bottom of the screen, out
+    // of the way of the everyday actions, behind a typed phrase.
+    const reset = document.createElement("div");
+    reset.className = "rows";
+    reset.innerHTML =
+      '<div class="subhead">RESET</div>' +
+      '<div class="row info"><span class="lab"></span><div class="ctrl">' +
+        '<a class="dl" href="#" id="srcWipeOpen">Remove all sources and wipe the library…</a>' +
+      '</div></div>' +
+      '<div id="srcWipeBox" hidden>' +
+        '<div class="wifinote">Deletes every title, the watch progress and the ' +
+        'hidden list, and removes every source — a drive that is plugged in ' +
+        'included: the library stays empty until you reboot or press ' +
+        '<b>Index now</b>. The artwork cache is kept. ' +
+        '<b>This cannot be undone.</b></div>' +
+        '<div class="row info wifirow"><span class="lab">Type</span><div class="ctrl">' +
+          '<input id="srcWipePhrase" placeholder="REMOVE ALL" autocomplete="off" ' +
+          'spellcheck="false"></div></div>' +
+        '<div class="row info"><span class="lab"></span><div class="ctrl">' +
+          '<a class="dl" href="#" id="srcWipeGo">Wipe the library</a></div></div>' +
+      '</div>';
+    box.appendChild(reset);
+  }
+
+  body.appendChild(box);
+
+  if (open){
+    // Posters are fetched by a background job that has a time budget and runs
+    // once at boot. When it fails (no clock yet, no network, OMDb hiccup) there
+    // was no way to ask again without a reboot: this is that ask. It re-runs the
+    // same job; posters that already exist are skipped, so it is cheap to press.
+    box.querySelector("#srcArt").onclick = async (e) => {
+      e.preventDefault();
+      status("Re-acquiring posters…");
+      try {
+        const r = await (await fetch("/art/refetch", {method: "POST"})).json();
+        status(r.ok ? "Poster fetch started — this can take a few minutes"
+                    : "The board did not start the poster fetch", !r.ok);
+      } catch(_) { status("No link to the board", true); }
+      setTimeout(loadSources, 5000);
+      setTimeout(loadSources, 15000);
+    };
+    box.querySelector("#srcIndex").onclick = async (e) => {
+      e.preventDefault();
+      status("Indexing…");
+      try { await fetch("/library/rescan", {method: "POST"}); } catch(_){}
+      setTimeout(loadSources, 5000);
+      setTimeout(loadSources, 12000);
+    };
+    box.querySelector("#srcWipeOpen").onclick = (e) => {
+      e.preventDefault();
+      const wb = box.querySelector("#srcWipeBox");
+      wb.hidden = !wb.hidden;
+    };
+    box.querySelector("#srcWipeGo").onclick = async (e) => {
+      e.preventDefault();
+      const field = box.querySelector("#srcWipePhrase");
+      const phrase = (field.value || "").trim();
+      // The phrase goes to the board too: the route refuses without it, so a
+      // crafted URL or a replayed request cannot wipe a library either.
+      if (phrase !== "REMOVE ALL"){
+        status("Type REMOVE ALL exactly to confirm", true);
+        return;
+      }
+      status("Wiping the library…");
+      try {
+        const r = await (await fetch(
+          "/library/wipe?confirm=" + encodeURIComponent(phrase),
+          {method: "POST"})).json();
+        if (!r.ok){
+          status("The board refused the wipe: " + (r.error || "unknown"), true);
+          return;
+        }
+        field.value = "";
+        status("Library wiped — indexing what is connected");
+        setTimeout(loadSources, 3000);
+        setTimeout(loadSources, 9000);
+      } catch(_) { status("No link to the board", true); }
+    };
+    box.querySelector("#srcAddOpen").onclick = (e) => {
+      e.preventDefault();
+      openSourceModal();
+    };
+    loadSources();
+  }
+}
+
+/* ADDING A SOURCE IS A MODAL. It used to be a disclosure that unfolded inside
+   the page, which pushed everything below it down while the form was open.
+   A source is added once in a while; it gets a panel of its own, a Cancel, and
+   the list behind it does not move. */
+function closeSourceModal(){
+  plexStopPoll();
+  const m = document.getElementById("srcModal");
+  if (m) m.hidden = true;
+}
+
+function openSourceModal(){
+  let m = document.getElementById("srcModal");
+  if (!m){
+    m = document.createElement("div");
+    m.id = "srcModal";
+    m.className = "modal";
+    document.body.appendChild(m);
+  }
+  m.innerHTML =
+    '<div class="modalcard">' +
+      '<div class="mtitle">Add a source</div>' +
+      '<div class="merr" id="srcErr" hidden></div>' +
+      '<div class="row info wifirow"><span class="lab">Type</span>' +
+        '<div class="ctrl"><select id="srcType"><option>Loading…</option></select></div></div>' +
+      '<div class="row info wifirow" id="srcNameRow"><span class="lab">Name</span>' +
+        '<div class="ctrl"><input id="srcName" maxlength="24" autocomplete="off" ' +
+        'spellcheck="false" placeholder="nas"></div></div>' +
+      '<div class="fhint" id="srcE_name" hidden></div>' +
+      '<div id="srcFields"></div>' +
+      '<div class="wifinote">Sources become library roots. Passwords and tokens ' +
+      'stay on the box (mode 0600) and are never shown again.</div>' +
+      '<div class="modalbar">' +
+        '<button id="srcCancel" type="button">Cancel</button>' +
+        '<button id="srcAddBtn" class="go" type="button">Add source</button>' +
+      '</div>' +
+    '</div>';
+  m.hidden = false;
+  m.onclick = (e) => { if (e.target === m) closeSourceModal(); };
+  m.querySelector("#srcCancel").onclick = closeSourceModal;
+  m.querySelector("#srcAddBtn").onclick = (e) => {
+    e.preventDefault();
+    addSource();
+  };
+  // Validate while typing, including the fields rebuilt on a type change.
+  SRC_TOUCHED = new Set();
+  m.querySelector("#srcName").addEventListener("input", srcTouched);
+  m.querySelector("#srcFields").addEventListener("input", srcTouched);
+  m.querySelector("#srcFields").addEventListener("change", srcTouched);
+  loadSourceTypes();
+}
+
+async function loadSources(){
+  const list = document.getElementById("srcList");
+  if (!list) return;
+  try {
+    const j = await (await fetch("/sources")).json();
+    const srcs = j.sources || [];
+    list.innerHTML = "";
+    if (!srcs.length){
+      list.innerHTML = '<div class="row info"><span class="lab">No sources yet</span></div>';
+      return;
+    }
+    for (const s of srcs){
+      const el = document.createElement("div");
+      el.className = "row info";
+      // A source that is not mounted now SAYS WHY (the mount helper reports
+      // the server's own error): a wrong password and an unreachable server
+      // used to look identical.
+      // A Plex source is not mounted — it is a server that was last reached.
+      // One word for both made a healthy Plex source read "not mounted",
+      // which looks like a fault.
+      const isPlex = String(s.type) === "plex";
+      const up = Number(s.mounted) === 1;
+      el.innerHTML = '<span class="lab">' + esc(s.name) + '</span><div class="ctrl">' +
+        '<span class="readout">' + esc(s.type) + " · " +
+        (isPlex ? (up ? "connected" : "no connection")
+                : (up ? "mounted" : "not mounted")) + '</span> ' +
+        '<a class="dl" href="#">Try again</a> ' +
+        '<a class="dl" href="#">Remove</a></div>';
+      const links = el.querySelectorAll("a");
+      links[0].onclick = (e) => { e.preventDefault(); retrySource(); };
+      links[1].onclick = (e) => { e.preventDefault(); removeSource(s.name); };
+      list.appendChild(el);
+      // The helper's own line: the reason a source is down, or for Plex what
+      // the last sync found ("25 movies").
+      if (s.status){
+        const why = document.createElement("div");
+        why.className = "wifinote";
+        why.textContent = s.status;
+        list.appendChild(why);
+      }
+    }
+  } catch(e){ /* the add form still works */ }
+}
+
+async function addSource(){
+  const t = srcType();
+  const errBox = document.getElementById("srcErr");
+  if (errBox){ errBox.hidden = true; errBox.textContent = ""; }
+  if (!t || !t.enabled){
+    if (errBox){ errBox.textContent = "That source type is not available yet.";
+                 errBox.hidden = false; }
+    return;
+  }
+  // THE FORM ANSWERS FIRST. Add is disabled while anything is wrong, but a
+  // press can still arrive (Enter, a stale screen): say which field and put
+  // the caret in it rather than sending a request the board will refuse.
+  if (!validateSrcForm(true)){
+    const bad = document.querySelector(".fieldbad");
+    if (bad && bad.focus) bad.focus();
+    status("Check the highlighted fields", true);
+    return;
+  }
+  const nameEl = document.getElementById("srcName");
+  const name = nameEl ? nameEl.value.trim() : "";
+  let body = "type=" + encodeURIComponent(t.id) + "&name=" + encodeURIComponent(name);
+  for (const f of (t.fields || [])){
+    const el = document.getElementById("srcF_" + f.k);
+    if (!el) continue;
+    const v = f.bool ? (el.checked ? "1" : "0") : el.value.trim();
+    body += "&" + encodeURIComponent(f.k) + "=" + encodeURIComponent(v);
+  }
+  status("Saving source…");
+  try {
+    const j = await (await fetch("/source/add", {method: "POST", body})).json();
+    if (!j.ok){
+      const msg = j.error || "refused";
+      if (errBox){ errBox.textContent = "The board refused: " + msg; errBox.hidden = false; }
+      status("Source: " + msg, true);
+      return;
+    }
+    status("Source saved — mounting…");
+    closeSourceModal();
+    setTimeout(loadSources, 4000);
+    setTimeout(loadSources, 9000);
+  } catch(e){ status("No link to the board", true); }
+}
+
+async function retrySource(){
+  status("Mounting…");
+  try {
+    const r = await (await fetch("/source/retry", {method: "POST"})).json();
+    if (!r.ok){ status("The board did not restart the mount helper", true); return; }
+    setTimeout(loadSources, 4000);
+    setTimeout(loadSources, 9000);
+  } catch(e){ status("No link to the board", true); }
+}
+
+async function removeSource(name){
+  if (!confirm("Remove “" + name + "”?")) return;
+  try {
+    await fetch("/source/remove", {method: "POST", body: "name=" + encodeURIComponent(name)});
+    status("Source removed");
+    setTimeout(loadSources, 3000);
+  } catch(e){ status("No link to the board", true); }
+}
+
+/* ---------- POWER ------------------------------------------------------- */
+async function powerAction(act){
+  const off = act === "shutdown";
+  const msg = off
+    ? "Shut the board down?\n\nThere is no wake-on-LAN: you will need the power button to start it again."
+    : "Reboot the Device?";
+  if (!confirm(msg)) return;
+  status(off ? "Shutting down…" : "Rebooting…");
+  try {
+    const j = await (await fetch("/power", {method: "POST", body: "action=" + act})).json();
+    if (!j.ok) status("Power: " + (j.error || "refused"), true);
+  } catch(e){
+    // The socket dies with the service; that is the expected outcome.
+  }
+}
+
+/* ---------- BOARD ▸ name, clock, time zone ------------------------------
+   The clock is the board's: the phone's own time zone is not the one the TV
+   keeps, and after a change this page is the only place that proves it. */
+// The zone list is fetched once and CACHED; the <select> is a new element on
+// every render of the Device tab, so the cached list has to be re-applied to
+// it — the old one-shot latch left every rebuilt selector on "Loading…".
+let boardZones = null;
+
+function fillZones(sel){
+  if (!sel || !boardZones || sel.dataset.filled === "1") return;
+  const groups = {};
+  for (const z of boardZones){
+    const i = z.indexOf("/");
+    const g = i > 0 ? z.slice(0, i) : "Other";
+    (groups[g] = groups[g] || []).push(z);
+  }
+  sel.innerHTML = "";
+  for (const g of Object.keys(groups).sort()){
+    const og = document.createElement("optgroup");
+    og.label = g;
+    for (const z of groups[g]){
+      const o = document.createElement("option");
+      o.value = z;
+      const i = z.indexOf("/");
+      o.textContent = i > 0 ? z.slice(i + 1).replace(/_/g, " ") : z;
+      og.appendChild(o);
+    }
+    sel.appendChild(og);
+  }
+  sel.dataset.filled = "1";
+  const tz = String((ST && ST.facts && ST.facts.tz) || "");
+  if (tz){
+    const opt = sel.querySelector('option[value="' + tz + '"]');
+    if (opt) sel.value = tz;
+  }
+}
+
+async function loadZones(){
+  const sel = document.getElementById("boardTz");
+  if (!sel || sel.dataset.filled === "1") return;
+  if (boardZones){ fillZones(sel); return; }
+  try {
+    const j = await (await fetch("/timezones")).json();
+    boardZones = j.zones || [];
+    fillZones(sel);
+  } catch(e){ /* the next poll retries; the selector just stays empty */ }
+}
+
+function paintBoard(f){
+  const name = document.getElementById("boardNameInput");
+  if (!name) return;
+  const w = f || {};
+  if (document.activeElement !== name){
+    const stored = String(w.name || "");
+    if (name.value !== stored) name.value = stored;
+  }
+  name.placeholder = w.host || "board name";
+  const clk = document.getElementById("boardClock");
+  if (clk){
+    const t = String(w.localTime || "");
+    clk.textContent = t
+      ? (String(w.localDate || "") + " · " + t +
+         (Number(w.ntp) > 0 ? " · synced" : ""))
+      : "—";
+  }
+  const selTz = document.getElementById("boardTz");
+  if (selTz && selTz.dataset.filled !== "1") loadZones();
+  const sel = document.getElementById("boardTz");
+  const tz = String(w.tz || "");
+  if (sel && tz && document.activeElement !== sel){
+    const opt = sel.querySelector('option[value="' + tz + '"]');
+    if (opt) sel.value = tz;
+  }
+}
+
+// The release channel's own answer, parsed on use.
+function updateInfo(f){
+  try { return JSON.parse((f && f.update) || "{}") || {}; }
+  catch(_) { return {}; }
+}
+
+function paintFacts(f){
+  $("#dot").classList.toggle("off", !f.fps);
+  // THE BOARD'S NAME, not the model number: "which of my boxes is this" is a
+  // fact the user set, and it belongs where "Unplugged" is branded. The app
+  // version sits next to it, the same pair the dashboard's home bar shows.
+  {
+    const bn = $("#brandTag");
+    if (bn){
+      const who = String(f.name || f.host || "").trim();
+      bn.textContent = who;
+      bn.hidden = !who;
+    }
+    const bv = $("#brandVer");
+    if (bv){
+      bv.textContent = f.app ? String(f.app) : "";
+      bv.hidden = !f.app;
+    }
+    // UPDATE AVAILABLE, in the two places it must appear: the top banner
+    // tag and the Maintenance action row. One fact, one parse.
+    const u = updateInfo(f);
+    const avail = u.state === "available" && u.version;
+    const tag = document.getElementById("brandUpd");
+    if (tag){
+      tag.textContent = avail ? "[v" + u.version + " Available!]" : "";
+      tag.hidden = !avail;
+      tag.onclick = (e) => {
+        e.preventDefault();
+        TAB = INFO_TAB;
+        OPEN[INFO_TAB] = "SUPPORT";
+        build();
+      };
+    }
+    const act = document.getElementById("updCheck");
+    if (act)
+      act.textContent = avail ? "Update now — v" + u.version : "Check now";
+    // REVERT row: only when the updater has a previous tree on the card.
+    const prev = String(f.previous || "");
+    const prow = document.getElementById("updRevertRow");
+    if (prow){
+      prow.hidden = !prev;
+      const pa = document.getElementById("updRevert");
+      if (pa) pa.textContent = prev ? "Revert to v" + prev : "Revert";
+    }
+  }
+  // The board's address, in the top bar: on DHCP it is the one fact the user
+  // needs before changing networks. The user's name wins over the hostname.
+  const ba = $("#boardAddr");
+  if (ba){
+    const who = f.name || f.host || "";
+    ba.textContent = who ? (f.ip ? who + " · " + f.ip : who) : "";
+  }
+  paintBoard(f);
+  paintWifi(f);
+  const parts = [];
+  if (f.mode) parts.push(modeLabel(f));
+  // No frames means no picture: say so rather than showing a stale layout —
+  // but only ONCE. The mode already says "HDMI Input"; repeating "no signal"
+  // next to a Library screen was noise, not information.
+  const vp = String(f.mode || "").toLowerCase() === "vp";
+  if (f.fps) parts.push(Number(f.fps).toFixed(1) + " fps");
+  else if (vp) parts.push("no signal");
+  // The scrolling strip is space-constrained, so the vendor name "Dolby
+  // Vision" collapses to "DV" HERE and only here — but the PROFILE is the
+  // point and must survive: "DV Profile 7 FEL", "DV Profile 5",
+  // "DV LLDV". Every other surface prints the full label.
+  if (f.signal && f.signal !== "Library") {
+    const full = String(f.signal);
+    parts.push(full.indexOf("Dolby Vision") === 0
+      ? "DV" + full.slice("Dolby Vision".length)
+      : full);
+  }
+  // Only when the stretch is actually on the picture (ratio 1.000 means
+  // enabled but no bars detected, so there is nothing to stretch).
+  if (f.nlsOn && f.ratio && Math.abs(Number(f.ratio[0]) - 1) > 0.002)
+    parts.push("NLS " + Number(f.ratio[0]).toFixed(2) + "×");
+  // The two numbers that make a pipeline toggle judgeable: how many frames were
+  // missed, and the renderer's own per-frame GPU time. Without these the only
+  // evidence is a feeling.
+  if (f.drops >= 0) parts.push(f.drops + (f.dropsEstimated ? " est. drops"
+    : (vp ? " capture drops" : " drops")));
+  if (vp && f.displayRepeats >= 0) parts.push(f.displayRepeats + " repeats");
+  if (vp && f.captureDmaErrors > 0) parts.push(f.captureDmaErrors + " DMA errors");
+  if (vp && f.displayFlipErrors > 0) parts.push(f.displayFlipErrors + " flip errors");
+  if (vp && f.displayTimeouts > 0) parts.push(f.displayTimeouts + " flip timeouts");
+  // This is the present-stage window, not total pipeline work.
+  const work = f.hw ? Number(f.hw.gpuWorkMs) : 0;
+  if (work > 0) parts.push(work.toFixed(1) + " ms present");
+  else if (f.hw && Number(f.hw.gpuMs) > 0)
+    parts.push(Number(f.hw.gpuMs).toFixed(1) + " ms");
+  // A request the hardware refused says so, instead of silently reverting.
+  if (f.note) parts.push(f.note);
+  $("#factText").textContent = parts.join(" · ") || "no signal";
+
+  const a = $("#applied");
+  if (a){
+    const g = f.grade || [0, 0, 0, 0];
+    const mode = Number(ST.keys["zion.toneMode"]);
+    const src = mode === 2 ? "AUTO" : (mode === 1 ? "MANUAL" : "OFF");
+    a.innerHTML = f.gradeOn
+      ? src + " · APPLIED <b>γ " + Number(g[0]).toFixed(2) +
+        "</b> · <b>R " +
+        Number(g[1]).toFixed(2) + "</b> · <b>toe " +
+        Number(g[2]).toFixed(2) + "</b> · guard " +
+        Number(g[3]).toFixed(2)
+      : '<span class="off">' + src + " · GRADE OFF</span>";
+  }
+  paintInfo(f);
+}
+
+// In Auto the models own the curve: the manual dials are wired but parked.
+const CURVE_DIALS = ["zion.gamma", "zion.highlight", "zion.shadowToe"];
+
+function paintValues(){
+  const autoCurve = Number(ST.keys["zion.toneMode"]) === 2;
+  for (const el of document.querySelectorAll(".row[data-k]")){
+    const key = el.dataset.k;
+    if (CURVE_DIALS.indexOf(key) >= 0)
+      el.classList.toggle("parked", autoCurve);
+    if (HOLD.has(key) && Date.now() < HOLD.get(key)) continue;
+    const r = SCHEMA.rows.find(x => x.key === key);
+    if (!r || !(key in ST.keys)) continue;
+    const v = ST.keys[key];
+    if (r.kind === "slider"){
+      const inp = el.querySelector("input");
+      if (!inp) continue;          // policy-locked rows have no control
+      if (document.activeElement !== inp){
+        inp.value = v;
+        inp.style.setProperty("--p", pct(r, v) + "%");
+      }
+      const valEl = el.querySelector(".val");
+      if (valEl && !valEl.querySelector("input"))
+        valEl.textContent = fmt(r, v);   // never clobber an open editor
+    } else if (r.kind === "bool"){
+      const sw = el.querySelector(".tog");
+      if (!sw) continue;
+      const on = Number(v) > 0;
+      sw.classList.toggle("on", on);
+      sw.setAttribute("aria-checked", on ? "true" : "false");
+      sw.querySelector(".t").textContent = on ? "ON" : "OFF";
+    } else if (r.kind === "combo"){
+      const n = el.querySelector(".v");
+      if (n) n.textContent = key === "audio.mode" && audioSwitchPending
+        ? "Switching…" : optLabel(r, v);
+    } else if (r.kind === "track" || r.kind === "subtrack"){
+      const n = el.querySelector(".v");
+      if (n) n.textContent = trackLabel(r, v);
+    } else {
+      const n = el.querySelector(".readout");
+      if (n) n.textContent = valueText(r, v);
+    }
+  }
+}
+
+/* ---------- boot ---------- */
+// ?tab=N opens a tab directly (still used by links/deep tests).
+{
+  const m = /[?&]tab=(\d)/.exec(location.search);
+  if (m) TAB = Number(m[1]);
+}
+
+$("#pname").onclick = () => presetMenu($("#pname"));
+
+(async function boot(){
+  try{
+    const [s, st, p] = await Promise.all([
+      fetch("/schema").then(r => r.json()),
+      fetch("/state").then(r => r.json()),
+      fetch("/presets").then(r => r.json())
+    ]);
+    SCHEMA = s;
+    ST = st;
+    P = p;
+    UNWIRED = new Set(st.unwired || []);
+    known = true;
+    build();
+    paintTransport(st.facts || {});
+    paintMode(st.facts || {});
+    setInterval(poll, 700);
+  }catch(e){
+    $("#body").innerHTML = '<div class="empty">NO LINK TO THE BOARD</div>';
+  }
+})();
+</script>
+</body>
+</html>

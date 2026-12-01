@@ -1,0 +1,33 @@
+--- a/drivers/gpu/drm/bridge/synopsys/dw-hdmi-qp.c
++++ b/drivers/gpu/drm/bridge/synopsys/dw-hdmi-qp.c
+@@ -740,10 +740,30 @@
+ static void hdmi_set_clk_regenerator(struct dw_hdmi_qp *hdmi,
+ 	unsigned long pixel_clk, unsigned int sample_rate)
+ {
++	struct dw_hdmi_link_config *link_cfg = NULL;
+ 	unsigned int n = 0, cts = 0;
++	u64 cts_value;
+ 
+ 	n = hdmi_find_n(hdmi, pixel_clk, sample_rate);
+ 
++	if (hdmi->plat_data->get_link_cfg)
++		link_cfg = hdmi->plat_data->get_link_cfg(hdmi->plat_data->phy_data);
++
++	/*
++	 * Program CTS from the HDMI formula for TMDS links. Automatic CTS
++	 * measurement can leave strict sinks repeatedly relocking audio.
++	 */
++	if ((int)n > 0 && sample_rate && pixel_clk &&
++	    !(link_cfg && link_cfg->frl_mode)) {
++		cts_value = div_u64((u64)pixel_clk * n, 128 * sample_rate);
++		if (cts_value && cts_value <= 0xfffff)
++			cts = cts_value;
++	}
++
++	if (n != hdmi->audio_n || cts != hdmi->audio_cts)
++		dev_info(hdmi->dev, "audio ACR: tmds %lu Hz, fs %u Hz, N %u, CTS %u%s\n",
++			 pixel_clk, sample_rate, n, cts, cts ? "" : " (auto)");
++
+ 	hdmi->audio_n = n;
+ 	hdmi->audio_cts = cts;
+ 	hdmi_set_cts_n(hdmi, cts, hdmi->audio_enable ? n : 0);

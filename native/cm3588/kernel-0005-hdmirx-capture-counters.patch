@@ -1,0 +1,123 @@
+--- a/drivers/media/platform/rockchip/hdmirx/rk_hdmirx.c
++++ b/drivers/media/platform/rockchip/hdmirx/rk_hdmirx.c
+@@ -76,6 +76,9 @@
+ #define INIT_FIFO_STATE			128
+ #define RK_IRQ_HDMIRX_HDMI		210
+ #define FILTER_FRAME_CNT		6
++#define HDMIRX_DMA_ERROR_INTS	(LAST_FRAME_AXI_UNFINISH_INT_EN | \
++				 FIFO_OVERFLOW_INT_EN | FIFO_UNDERFLOW_INT_EN | \
++				 HDMIRX_AXI_ERROR_INT_EN)
+ #define CPU_LIMIT_FREQ_KHZ		1200000
+ #define WAIT_PHY_REG_TIME		50
+ #define WAIT_TIMER_LOCK_TIME		50
+@@ -197,6 +200,10 @@
+ 	u32 frame_idx;
+ 	u32 line_flag_int_cnt;
+ 	u32 irq_stat;
++	u64 capture_epoch;
++	atomic64_t capture_frames;
++	atomic64_t capture_starved;
++	atomic64_t capture_dma_errors;
+ };
+ 
+ struct hdmirx_fence {
+@@ -2444,6 +2451,10 @@
+ 	touch_flag = (hdmirx_dev->phy_cpuid << 1) | 0x1;
+ 	sip_hdmirx_config(HDMIRX_AUTO_TOUCH_EN, 0, touch_flag, 100);
+ 	stream->frame_idx = 0;
++	stream->capture_epoch++;
++	atomic64_set(&stream->capture_frames, 0);
++	atomic64_set(&stream->capture_starved, 0);
++	atomic64_set(&stream->capture_dma_errors, 0);
+ 	stream->line_flag_int_cnt = 0;
+ 	stream->curr_buf = NULL;
+ 	stream->next_buf = NULL;
+@@ -2498,6 +2509,7 @@
+ 	sip_hdmirx_config(HDMIRX_INFO_NOTIFY, 0, DMA_CONFIG6, HDMIRX_DMA_EN);
+ 	hdmirx_writel(hdmirx_dev, DMA_CONFIG5, 0xffffffff);
+ 	hdmirx_writel(hdmirx_dev, CED_DYN_CONTROL, 0x1);
++	hdmirx_update_bits(hdmirx_dev, DMA_CONFIG6, HDMIRX_DMA_EN, HDMIRX_DMA_EN);
+ 	hdmirx_update_bits(hdmirx_dev, DMA_CONFIG4,
+ 			LINE_FLAG_INT_EN |
+ 			HDMIRX_DMA_IDLE_INT |
+@@ -2508,12 +2520,7 @@
+ 			HDMIRX_AXI_ERROR_INT_EN,
+ 			LINE_FLAG_INT_EN |
+ 			HDMIRX_DMA_IDLE_INT |
+-			HDMIRX_LOCK_DISABLE_INT |
+-			LAST_FRAME_AXI_UNFINISH_INT_EN |
+-			FIFO_OVERFLOW_INT_EN |
+-			FIFO_UNDERFLOW_INT_EN |
+-			HDMIRX_AXI_ERROR_INT_EN);
+-	hdmirx_update_bits(hdmirx_dev, DMA_CONFIG6, HDMIRX_DMA_EN, HDMIRX_DMA_EN);
++			HDMIRX_LOCK_DISABLE_INT);
+ 	v4l2_dbg(1, debug, v4l2_dev, "%s: enable dma", __func__);
+ 	mutex_unlock(&hdmirx_dev->stream_lock);
+ 
+@@ -3217,8 +3224,14 @@
+ 	if (stream->line_flag_int_cnt <= FILTER_FRAME_CNT)
+ 		goto LINE_FLAG_OUT;
+ 
++	/* FIFO state is undefined during the frames already filtered above. */
++	if (stream->line_flag_int_cnt == FILTER_FRAME_CNT + 1)
++		hdmirx_update_bits(hdmirx_dev, DMA_CONFIG4,
++				  HDMIRX_DMA_ERROR_INTS, HDMIRX_DMA_ERROR_INTS);
++
+ 	if ((bt->interlaced != V4L2_DV_INTERLACED) ||
+ 			(stream->line_flag_int_cnt % 2 == 0)) {
++		atomic64_inc(&stream->capture_frames);
+ 		spin_lock_irqsave(&hdmirx_dev->fence_lock, lock_flags);
+ 		if (hdmirx_dev->hdmirx_fence) {
+ 			dma_fence_signal(hdmirx_dev->hdmirx_fence->fence);
+@@ -3269,6 +3282,7 @@
+ 				stream->next_buf = NULL;
+ 			}
+ 		} else {
++			atomic64_inc(&stream->capture_starved);
+ 			v4l2_dbg(3, debug, v4l2_dev,
+ 				 "%s: next_buf NULL, drop the frame!\n", __func__);
+ 		}
+@@ -3301,6 +3315,9 @@
+ 
+ 	dma_stat1 = hdmirx_readl(hdmirx_dev, DMA_STATUS1);
+ 	dma_stat13 = hdmirx_readl(hdmirx_dev, DMA_STATUS13);
++	if (dma_stat1 & hdmirx_readl(hdmirx_dev, DMA_CONFIG4) &
++	    HDMIRX_DMA_ERROR_INTS)
++		atomic64_inc(&stream->capture_dma_errors);
+ 	v4l2_dbg(3, debug, v4l2_dev, "dma_irq st1:%#x, st13:%d\n",
+ 			dma_stat1, dma_stat13);
+ 
+@@ -4391,12 +4408,33 @@
+ 	return count;
+ }
+ 
++static ssize_t capture_stats_show(struct device *dev,
++				  struct device_attribute *attr, char *buf)
++{
++	struct rk_hdmirx_dev *hdmirx_dev = dev_get_drvdata(dev);
++	struct hdmirx_stream *stream = &hdmirx_dev->stream;
++	ssize_t n;
++
++	mutex_lock(&hdmirx_dev->stream_lock);
++	n = sysfs_emit(buf,
++		       "version=1 epoch=%llu frames=%lld starved=%lld dma_errors=%lld delivered=%u\n",
++		       (unsigned long long)stream->capture_epoch,
++		       (long long)atomic64_read(&stream->capture_frames),
++		       (long long)atomic64_read(&stream->capture_starved),
++		       (long long)atomic64_read(&stream->capture_dma_errors),
++		       READ_ONCE(stream->frame_idx));
++	mutex_unlock(&hdmirx_dev->stream_lock);
++	return n;
++}
++
++static DEVICE_ATTR_RO(capture_stats);
+ static DEVICE_ATTR_RO(audio_rate);
+ static DEVICE_ATTR_RO(audio_present);
+ static DEVICE_ATTR_RW(edid);
+ static DEVICE_ATTR_RW(status);
+ 
+ static struct attribute *hdmirx_attrs[] = {
++	&dev_attr_capture_stats.attr,
+ 	&dev_attr_audio_rate.attr,
+ 	&dev_attr_audio_present.attr,
+ 	&dev_attr_edid.attr,

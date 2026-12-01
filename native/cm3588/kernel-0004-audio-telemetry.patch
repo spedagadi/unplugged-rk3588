@@ -1,0 +1,117 @@
+--- a/drivers/gpu/drm/bridge/synopsys/dw-hdmi-qp.c
++++ b/drivers/gpu/drm/bridge/synopsys/dw-hdmi-qp.c
+@@ -7,6 +7,7 @@
+ #include <linux/bitfield.h>
+ #include <linux/clk.h>
+ #include <linux/delay.h>
++#include <linux/workqueue.h>
+ #include <linux/dma-mapping.h>
+ #include <linux/err.h>
+ #include <linux/extcon-provider.h>
+@@ -370,6 +371,9 @@
+ 	enum drm_connector_status last_connector_result;
+ 
+ 	struct work_struct flt_work;
++	struct delayed_work audmon_work;
++	unsigned int audmon_last, audmon_min, audmon_max;
++	unsigned int audmon_changes, audmon_samples;
+ 	struct workqueue_struct *workqueue;
+ };
+ 
+@@ -920,13 +924,55 @@
+ 		  AUDPKT_CONTROL0);
+ }
+ 
++static void dw_hdmi_qp_audmon_work(struct work_struct *p_work)
++{
++	struct dw_hdmi_qp *hdmi =
++		container_of(to_delayed_work(p_work), struct dw_hdmi_qp, audmon_work);
++	unsigned int val;
++
++	if (!hdmi->dclk_en || !hdmi->audio_enable)
++		return;
++
++	val = hdmi_readl(hdmi, AUDIO_INTERFACE_STATUS0);
++	if (!hdmi->audmon_samples) {
++		hdmi->audmon_last = val;
++		hdmi->audmon_min = val;
++		hdmi->audmon_max = val;
++	}
++	if (val != hdmi->audmon_last) {
++		hdmi->audmon_changes++;
++		hdmi->audmon_last = val;
++	}
++	if (val < hdmi->audmon_min)
++		hdmi->audmon_min = val;
++	if (val > hdmi->audmon_max)
++		hdmi->audmon_max = val;
++	hdmi->audmon_samples++;
++
++	if (hdmi->audmon_samples >= 300) {
++		dev_info(hdmi->dev,
++			 "audio mon: status 0x%08x min 0x%08x max 0x%08x changes %u N %u CTS %u\n",
++			 val, hdmi->audmon_min, hdmi->audmon_max,
++			 hdmi->audmon_changes, hdmi->audio_n, hdmi->audio_cts);
++		hdmi->audmon_samples = 0;
++		hdmi->audmon_changes = 0;
++	}
++
++	queue_delayed_work(hdmi->workqueue, &hdmi->audmon_work,
++			   msecs_to_jiffies(200));
++}
++
+ void dw_hdmi_qp_audio_enable(struct dw_hdmi_qp *hdmi)
+ {
+ 	mutex_lock(&hdmi->audio_mutex);
+ 	if (hdmi->dclk_en) {
+ 		hdmi->audio_enable = true;
++		hdmi->audmon_samples = 0;
++		hdmi->audmon_changes = 0;
+ 		if (hdmi->enable_audio)
+ 			hdmi->enable_audio(hdmi);
++		queue_delayed_work(hdmi->workqueue, &hdmi->audmon_work,
++				   msecs_to_jiffies(200));
+ 	}
+ 	mutex_unlock(&hdmi->audio_mutex);
+ }
+@@ -936,6 +982,7 @@
+ {
+ 	mutex_lock(&hdmi->audio_mutex);
+ 	if (hdmi->dclk_en) {
++		cancel_delayed_work(&hdmi->audmon_work);
+ 		hdmi->audio_enable = false;
+ 		if (hdmi->disable_audio)
+ 			hdmi->disable_audio(hdmi);
+@@ -4892,6 +4939,7 @@
+ 
+ 	hdmi->workqueue = create_workqueue("dw_hdmi_flt_queue");
+ 	INIT_WORK(&hdmi->flt_work, dw_hdmi_qp_flt_work);
++	INIT_DELAYED_WORK(&hdmi->audmon_work, dw_hdmi_qp_audmon_work);
+ 
+ 	return hdmi;
+ 
+@@ -4915,6 +4963,7 @@
+ static void dw_hdmi_qp_remove(struct dw_hdmi_qp *hdmi)
+ {
+ 	cancel_work_sync(&hdmi->flt_work);
++	cancel_delayed_work_sync(&hdmi->audmon_work);
+ 	flush_workqueue(hdmi->workqueue);
+ 	destroy_workqueue(hdmi->workqueue);
+ 
+--- a/sound/soc/rockchip/rockchip_i2s.c
++++ b/sound/soc/rockchip/rockchip_i2s.c
+@@ -506,6 +506,14 @@
+ 		return -EINVAL;
+ 	}
+ 
++	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK) {
++		unsigned int mr = clk_get_rate(i2s->mclk);
++
++		dev_info(i2s->dev, "i2s playback: fs %u Hz, mclk %u Hz, ratio %u\n",
++			 params_rate(params), mr,
++			 params_rate(params) ? mr / params_rate(params) : 0);
++	}
++
+ 	rockchip_i2s_get_performance(substream, params, dai, val);
+ 
+ 	if (substream->stream == SNDRV_PCM_STREAM_CAPTURE)

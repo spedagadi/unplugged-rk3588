@@ -1,0 +1,30 @@
+Subject: [PATCH] vd_lavc: create an RKMPP device when the VO supplies none
+
+The direct (non-copy) hwdec path only creates a device when the video
+output hands one over via hw_ctx.  For AV_HWDEVICE_TYPE_RKMPP the DRM
+device node comes from the decoder itself, so fall back to
+av_hwdevice_ctx_create() the way the copy path already does.
+
+Without this, `--hwdec=rkmpp` fails with "Could not create device" even
+though the FFmpeg CLI creates the same device successfully.
+
+diff --git a/video/decode/vd_lavc.c b/video/decode/vd_lavc.c
+index a1834e2..6fdb7f5 100644
+--- a/video/decode/vd_lavc.c
++++ b/video/decode/vd_lavc.c
+@@ -496,6 +496,13 @@ static AVBufferRef *hwdec_create_dev(struct mp_filter *vd,
+             return av_buffer_ref(hw_ctx->av_device_ref);
+     }
+
++    if (hwdec->lavc_device == AV_HWDEVICE_TYPE_RKMPP) {
++        AVBufferRef *ref = NULL;
++        if (av_hwdevice_ctx_create(&ref, hwdec->lavc_device, NULL, NULL, 0) < 0)
++            return NULL;
++        return ref;
++    }
++
+     return NULL;
+ }
+
+--
+2.43.0

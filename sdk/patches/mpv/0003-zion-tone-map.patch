@@ -1,0 +1,60 @@
+diff --git a/video/out/gpu/video.c b/video/out/gpu/video.c
+index 6122e5142..341c5bb75 100644
+--- a/video/out/gpu/video.c
++++ b/video/out/gpu/video.c
+@@ -469,7 +469,8 @@ const struct m_sub_options gl_video_conf = {
+             {"bt.2390",  TONE_MAPPING_BT_2390},
+             {"bt.2446a", TONE_MAPPING_BT_2446A},
+             {"st2094-40", TONE_MAPPING_ST2094_40},
+-            {"st2094-10", TONE_MAPPING_ST2094_10})},
++            {"st2094-10", TONE_MAPPING_ST2094_10},
++            {"zion",     TONE_MAPPING_ZION})},
+         {"tone-mapping-param", OPT_FLOATDEF(tone_map.curve_param)},
+         {"inverse-tone-mapping", OPT_BOOL(tone_map.inverse)},
+         {"tone-mapping-max-boost", OPT_FLOAT(tone_map.max_boost),
+@@ -2880,6 +2881,7 @@ static void pass_colormanage(struct gl_video *p, struct pl_color_space src,
+     case TONE_MAPPING_GAMMA:
+     case TONE_MAPPING_LINEAR:
+     case TONE_MAPPING_BT_2390:
++    case TONE_MAPPING_ZION:
+         break;
+     default:
+         MP_WARN(p, "Tone mapping curve unsupported by vo_gpu, falling back.\n");
+diff --git a/video/out/gpu/video.h b/video/out/gpu/video.h
+index cb4bd16fc..105fc5d25 100644
+--- a/video/out/gpu/video.h
++++ b/video/out/gpu/video.h
+@@ -99,6 +99,7 @@ enum tone_mapping {
+     TONE_MAPPING_BT_2446A,
+     TONE_MAPPING_ST2094_40,
+     TONE_MAPPING_ST2094_10,
++    TONE_MAPPING_ZION,
+ };
+ 
+ enum gamut_mode {
+diff --git a/video/out/gpu/video_shaders.c b/video/out/gpu/video_shaders.c
+index b96bb9754..c91d32384 100644
+--- a/video/out/gpu/video_shaders.c
++++ b/video/out/gpu/video_shaders.c
+@@ -757,7 +757,8 @@ static void pass_tone_map(struct gl_shader_cache *sc,
+         break;
+     }
+ 
+-    case TONE_MAPPING_HABLE: {
++    case TONE_MAPPING_HABLE:
++    case TONE_MAPPING_ZION: {
+         float A = 0.15, B = 0.50, C = 0.10, D = 0.20, E = 0.02, F = 0.30;
+         GLSLHF("vec3 hable(vec3 x) {\n");
+         GLSLHF("return (x * (%f*x + vec3(%f)) + vec3(%f)) / "
+diff --git a/video/out/vo_gpu_next.c b/video/out/vo_gpu_next.c
+index b6d69308d..b1f443714 100644
+--- a/video/out/vo_gpu_next.c
++++ b/video/out/vo_gpu_next.c
+@@ -2940,6 +2940,7 @@ static void update_render_options(struct vo *vo)
+         [TONE_MAPPING_BT_2446A] = &pl_tone_map_bt2446a,
+         [TONE_MAPPING_ST2094_40] = &pl_tone_map_st2094_40,
+         [TONE_MAPPING_ST2094_10] = &pl_tone_map_st2094_10,
++        [TONE_MAPPING_ZION]     = &pl_tone_map_zion,
+     };
+ 
+     const struct pl_gamut_map_function * const gamut_modes[] = {

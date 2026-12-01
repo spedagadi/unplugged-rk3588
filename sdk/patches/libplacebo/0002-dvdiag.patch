@@ -1,0 +1,61 @@
+--- a/src/shaders/colorspace.c
++++ b/src/shaders/colorspace.c
+@@ -16,6 +16,7 @@
+  */
+ 
+ #include <math.h>
++#include <stdio.h>
+ 
+ #include "cache.h"
+ #include "colorspace.h"
+@@ -345,6 +346,23 @@
+     GLSL("// pl_shader_decode_color \n"
+          "{ \n");
+ 
++    {
++        static int dvdiag;
++        if ((dvdiag++ % 30) == 0) {
++            const char *sysname = "OTHER";
++            if (repr->sys == PL_COLOR_SYSTEM_RGB)
++                sysname = "RGB";
++            else if (repr->sys == PL_COLOR_SYSTEM_DOLBYVISION)
++                sysname = "DOVI";
++            else if (repr->sys == PL_COLOR_SYSTEM_BT_2100_PQ)
++                sysname = "BT2100PQ";
++            fprintf(stderr, "[DVPROBE] sys=%s dovi=%d nlq=%d el=%d\n",
++                    sysname, repr->dovi != NULL,
++                    repr->dovi ? (int) repr->dovi->nlq_active : -1,
++                    args->enhancement_layer != NULL);
++        }
++    }
++
+     if (repr->sys == PL_COLOR_SYSTEM_DOLBYVISION) {
+         // The reshaping maps the sample code divided by 2^BL_bit_depth
+         int depth;
+--- a/src/tone_mapping.c
++++ b/src/tone_mapping.c
+@@ -16,6 +16,7 @@
+  */
+ 
+ #include <math.h>
++#include <stdio.h>
+ 
+ #include "common.h"
+ 
+@@ -698,6 +699,16 @@
+     const float ceil_rel = fmaxf(params->input_max, 4.8f * sdr_nits) / sdr_nits;
+     const float denom = fmaxf(hable(ceil_rel), 1e-4f);
+ 
++    {
++        static int zdiag;
++        if ((zdiag++ % 30) == 0)
++            fprintf(stderr, "[ZIONPROBE] in_min=%.4f in_max=%.2f out_max=%.2f "
++                    "in_avg=%.2f lut_size=%d\n",
++                    (double) params->input_min, (double) params->input_max,
++                    (double) params->output_max, (double) params->input_avg,
++                    (int) params->lut_size);
++    }
++
+     FOREACH_LUT(lut, x) {
+         const float nits = x;
+         float m = hable((nits / sdr_nits) * exposure) / denom;

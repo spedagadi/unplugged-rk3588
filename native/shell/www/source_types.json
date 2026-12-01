@@ -1,0 +1,35 @@
+{
+  "types": [
+    {
+      "id": "smb",
+      "label": "SMB / Windows share",
+      "enabled": true,
+      "note": "Mounted read-only at /mnt/<name> and added as a library root.",
+      "fields": [
+        {"k": "server", "label": "Server", "ph": "192.168.1.10"},
+        {"k": "share", "label": "Share", "ph": "Movies"},
+        {"k": "user", "label": "User"},
+        {"k": "pass", "label": "Password", "secret": true},
+        {"k": "domain", "label": "Domain (optional)"},
+        {"k": "ro", "label": "Read-only", "bool": true, "default": true}
+      ]
+    },
+    {
+      "id": "nfs",
+      "label": "NFS export",
+      "enabled": true,
+      "note": "Mounted read-only at /mnt/<name> (NFSv4.1, falling back to 4.0 and 3) and added as a library root. Needs nfs-common on the board.",
+      "fields": [
+        {"k": "server", "label": "Server", "ph": "192.168.1.10"},
+        {"k": "export", "label": "Export", "ph": "/volume1/video"}
+      ]
+    },
+    {
+      "id": "plex",
+      "label": "Plex server",
+      "enabled": true,
+      "note": "Direct play only. Linked from the Device page with a Plex code: the board asks plex.tv for a 4-character code, you enter it at plex.tv/link, and the token is stored on the board. No transcoding.",
+      "fields": []
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+[Unit]
+# The signed app updater runs in ITS OWN cgroup: it restarts unplugged.service
+# to apply a release, and a helper living inside that unit would be killed by
+# the very restart it starts (measured: the health gate never ran).
+# Started on demand by the shell through one sudoers rule; NOT enabled at boot.
+Description=Unplugged signed application update
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/unplugged/update.conf
+ExecStart=/usr/local/sbin/unplugged-update
+# Bounded: a hung download must not hold the unit forever.
+TimeoutStartSec=300

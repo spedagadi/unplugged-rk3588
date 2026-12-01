@@ -1,0 +1,44 @@
+--- a/audio/decode/ad_spdif.c
++++ b/audio/decode/ad_spdif.c
+@@ -39,6 +39,8 @@
+ 
+ #define OUTBUF_SIZE 65536
+ #define TRUEHD_MAJOR_SYNC_WARN_INTERVAL 6000
++#define DTS_HD_SUBSTREAM_SYNC 0x64582025
++#define DTS_HD_STARTUP_PACKET_LIMIT 32
+ 
+ struct spdifContext {
+     struct mp_log   *log;
+@@ -381,6 +383,21 @@
+     mp_set_av_packet(spdif_ctx->avpkt, mpkt, NULL);
+     spdif_ctx->avpkt->pts = spdif_ctx->avpkt->dts = 0;
+     if (!spdif_ctx->lavf_ctx) {
++        // A seek can start on an HD extension without its preceding DTS core.
++        if (spdif_ctx->codec_id == AV_CODEC_ID_DTS &&
++            spdif_ctx->avpkt->size >= 4 &&
++            AV_RB32(spdif_ctx->avpkt->data) == DTS_HD_SUBSTREAM_SYNC)
++        {
++            if (++spdif_ctx->dropped_startup_packets > DTS_HD_STARTUP_PACKET_LIMIT) {
++                MP_ERR(da, "No DTS core found after %u HD extension packets.\n",
++                       spdif_ctx->dropped_startup_packets);
++                goto done;
++            }
++            if (spdif_ctx->dropped_startup_packets == 1)
++                MP_WARN(da, "Waiting for DTS core after a stray HD extension.\n");
++            drop_packet = true;
++            goto done;
++        }
+         // A fresh TrueHD spdif muxer needs a major sync to initialize its
+         // stream parameters, so wait for major sync before initializing.
+         if (spdif_ctx->codec_id == AV_CODEC_ID_TRUEHD &&
+@@ -411,8 +428,9 @@
+         goto done;
+     }
+     if (spdif_ctx->dropped_startup_packets) {
+-        MP_VERBOSE(da, "dropped %u TrueHD packet%s before major sync\n",
++        MP_VERBOSE(da, "dropped %u %s packet%s before sync\n",
+                    spdif_ctx->dropped_startup_packets,
++                   spdif_ctx->codec_id == AV_CODEC_ID_DTS ? "DTS-HD" : "TrueHD",
+                    spdif_ctx->dropped_startup_packets == 1 ? "" : "s");
+         spdif_ctx->dropped_startup_packets = 0;
+     }

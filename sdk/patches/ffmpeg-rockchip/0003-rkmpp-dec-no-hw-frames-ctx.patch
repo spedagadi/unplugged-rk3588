@@ -1,0 +1,27 @@
+Subject: [PATCH] rkmppdec: do not advertise AV_CODEC_HW_CONFIG_METHOD_HW_FRAMES_CTX
+
+The rkmpp decoders are complete decoders, not hwaccels: their hw config
+carries .hwaccel = NULL, so nothing implements frame_params and
+avcodec_get_hw_frames_parameters() returns AVERROR(ENOENT).
+
+API clients that prefer a caller-supplied frames context whenever it is
+advertised therefore fail in get_format even though the decoder works
+perfectly with a hw device: mpv's direct hwdec path selects
+hevc_rkmpp-rkmpp, calls avcodec_get_hw_frames_parameters(), gets ENOENT,
+logs "Hardware decoding of this stream is unsupported?" and asks the
+decoder for pix_fmt '-', which makes ff_get_format() fail with -1.
+The -copy path only survived because mpv switches it to HW_DEVICE_CTX.
+
+The decoder already allocates its own frames context from the device in
+rkmpp_set_buffer_group(), which is exactly the HW_DEVICE_CTX contract.
+
+--- a/libavcodec/rkmppdec.h
++++ b/libavcodec/rkmppdec.h
+@@ -124,7 +124,6 @@
+         .public = {
+             .pix_fmt     = AV_PIX_FMT_DRM_PRIME,
+             .methods     = AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX |
+-                           AV_CODEC_HW_CONFIG_METHOD_HW_FRAMES_CTX |
+                            AV_CODEC_HW_CONFIG_METHOD_INTERNAL,
+             .device_type = AV_HWDEVICE_TYPE_RKMPP,
+         },

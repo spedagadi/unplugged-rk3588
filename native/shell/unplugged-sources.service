@@ -1,0 +1,16 @@
+[Unit]
+Description=Unplugged network sources (SMB/NFS mounts from the Device page)
+# The shares live on the LAN; wait for an address. A share that is not
+# reachable simply fails to mount and is reported in the page.
+After=network-online.target remote-fs.target
+Wants=network-online.target
+Before=unplugged.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/unplugged-sources-apply
+TimeoutStartSec=120
+
+[Install]
+WantedBy=multi-user.target

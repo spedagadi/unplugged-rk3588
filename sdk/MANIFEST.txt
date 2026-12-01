@@ -1,0 +1,43 @@
+# Unplugged CM3588 SDK manifest
+# generated: 2026-11-14T09:43:28Z
+# host:      Linux 6.1.141 aarch64
+# distro:    Ubuntu 24.04.4 LTS
+# gcc:       gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0
+# meson:     1.7.0
+
+## sources
+ffmpeg-rockchip e6fd228e1e2be00f9a4e1f003b287a72d252a55d
+libplacebo      9fabf6d5057c40089afb020017c6347002b07308
+mpv             55d3feb45c3dda1afd02b3087d3463c57d6514f7
+
+## patches
+eba73d4288356756561d458de9a25a4f2b6aeaee6b999fd16dddf88813ebb68f  ffmpeg-rockchip/0001-rkmpp-nv15-p010.patch
+f7f7b935b27c1d7222c05ac2ba59a0c0da2a4d6e67ce95325bf7f4d29e8a9e81  ffmpeg-rockchip/0002-rkmpp-dovi-rpu.patch
+b21d259647af2fd070f50ed8c17c837080906baed939b69093394177f5ff3b4b  ffmpeg-rockchip/0003-rkmpp-dec-no-hw-frames-ctx.patch
+571ef7f0c0c949225c0f6f3ffb9dd286462a522722950de0af25bbf98d6e8480  ffmpeg-rockchip/0004-mpp-disable-error.patch
+2eae3fdef5646e644df6fa6a2ef7a45ea6b9dd9e6bff8e5817efdd2b04364b15  libplacebo/0001-zion-tone-map.patch
+cddb67d31d97767fe84974ccf7a6e2f8c1160527f1199d69f39b21aba60e47bb  libplacebo/0002-dvdiag.patch
+0c7e681c210538026ebd0f1e4292609937556ed7dc1d8f787d89101023323f7f  libplacebo/0003-zion-perrgb.patch
+aea908c46c800f05e7fab42004c73936769663393179c00cfd3f65f9e01cce62  libplacebo/0004-scaler-uint-bilinear.patch
+c244daf205745fba936db479f69b343278cfa64ddc19cba3b76bf39ff8306842  mpv/0001-wayland-1.22-compat.patch
+f8b3795fbfc6aa75db90d0810df07b0165ccab1372d795896dc5753a45b3332d  mpv/0002-vd-lavc-rkmpp-hwdevice.patch
+c409260f84fbae3ef0acacb791b0ed788c538b05042d95a259dcdd30044d1fe3  mpv/0003-zion-tone-map.patch
+dcf16c2b7d3aca0ae7068e48dcc233b4103cf4b2dfcbbeffcf3987e06f674a58  mpv/0004-rkmpp-hwdec-driver.patch
+19f727a3f657db2b4ab1e96c0ce495d3dfce383dc55c388df9bf431ec32f28dc  mpv/0005-gpu-frame-timer.patch
+45ab45753a2dd632d81a00d0090f95a6b244c73a5e260b1d1fbb8cbf1466a831  mpv/0006-vo-zion.patch
+
+## installed binaries
+e833f30b687cda249a1af2c5f50248635204185f57a8b3a3870dcf749ed145a2  /opt/unplugged-sdk/arm64/bin/ffmpeg
+fc9c42fd698f0a096f6e8f2127b886411a8545be13b0083f2eb9729aa3edc9d0  /opt/unplugged-sdk/arm64/bin/mpv
+51b25d9dc8bcc9c6c0f32fec0bd2464491422618e5c7b1f8dc42bba895bd4db4  /opt/unplugged-sdk/arm64/lib/aarch64-linux-gnu/libmpv.so.2.6.0
+660aeb607c054a2e469d2eab1d0b404ea94264b7cf853e2a63a0fdff070c786b  /opt/unplugged-sdk/arm64/lib/aarch64-linux-gnu/libplacebo.so.387
+7bddfc3ce8b5c4669d46cd70b5e247e1b84194235a9a9aa49b54ab6993aaf315  /opt/unplugged-sdk/arm64/lib/libavcodec.so.63.1.102
+d7946c87971a636905cfe9ada9c5f9ff264fc404667dae43f8f5bb65e914e737  /opt/unplugged-sdk/arm64/lib/libavdevice.so.63.1.102
+e4f8b3314584024751fc7d39c33b09ba03a203fef2d71c294ff0854a719defbf  /opt/unplugged-sdk/arm64/lib/libavfilter.so.12.1.102
+4b8c029cbd4eafdcd59db105a5b407da32a791b2f91452b0f2a9b9fa22f7d6ee  /opt/unplugged-sdk/arm64/lib/libavformat.so.63.1.102
+f4ed5eacef4d3ceaf6e9e2fae7bcee4d7385d6619dd957aa4b3fc70082da31d0  /opt/unplugged-sdk/arm64/lib/libavutil.so.61.1.102
+91ea197eb57a61b087076e6985639bfddda5f2fea92d91bbc76b5c27a2d618fd  /opt/unplugged-sdk/arm64/lib/libmpv.so.2.6.0
+660aeb607c054a2e469d2eab1d0b404ea94264b7cf853e2a63a0fdff070c786b  /opt/unplugged-sdk/arm64/lib/libplacebo.so.387
+3ca289fa0c2b66e69e6fa348c6ec45013e0830240238e1ab0240333731ae8cb8  /opt/unplugged-sdk/arm64/lib/libswresample.so.7.1.102
+f64c3db73ca9096fd75e1d337b7881734866494b69b7af14749cd76f2f1c8607  /opt/unplugged-sdk/arm64/lib/libswscale.so.10.1.102
+dafa533b5da7a404f3ab4f8c5e22d73ca2abafdedfc8961967e59644f89b0df4  /opt/unplugged-sdk/arm64/share/bash-completion/completions/mpv

@@ -1,0 +1,78 @@
+diff --git a/sound/core/pcm_drm_eld.c b/sound/core/pcm_drm_eld.c
+index 4b5faae5d..e28b87a31 100644
+--- a/sound/core/pcm_drm_eld.c
++++ b/sound/core/pcm_drm_eld.c
+@@ -5,6 +5,7 @@
+ #include <linux/export.h>
+ #include <drm/drm_edid.h>
+ #include <sound/pcm.h>
++#include <sound/pcm_params.h>
+ #include <sound/pcm_drm_eld.h>
+ 
+ static const unsigned int eld_rates[] = {
+@@ -22,6 +23,27 @@ static unsigned int sad_max_channels(const u8 *sad)
+ 	return 1 + (sad[0] & 7);
+ }
+ 
++/*
++ * A compressed IEC 61937 stream (IEC958_SUBFRAME) is not a speaker layout:
++ * "channels" is the carrier layout (MLP/TrueHD needs 8) and the rate is the
++ * IEC carrier rate. The EDID's SAD speaker allocations describe DECODED audio
++ * and must not constrain passthrough. With an empty/stereo ELD the generic
++ * constraint refused a 7.1 TrueHD stream ("Asked for 8 channels, got 2") even
++ * though the sink decoded it once the cap was removed.
++ */
++static bool params_is_iec958(const struct snd_pcm_hw_params *params)
++{
++	const struct snd_mask *f =
++		hw_param_mask_c(params, SNDRV_PCM_HW_PARAM_FORMAT);
++	unsigned int i;
++
++	for (i = 0; i <= SNDRV_PCM_FORMAT_LAST; i++)
++		if (snd_mask_test(f, i) &&
++		    i != SNDRV_PCM_FORMAT_IEC958_SUBFRAME_LE)
++			return false;
++	return snd_mask_test(f, SNDRV_PCM_FORMAT_IEC958_SUBFRAME_LE);
++}
++
+ static int eld_limit_rates(struct snd_pcm_hw_params *params,
+ 			   struct snd_pcm_hw_rule *rule)
+ {
+@@ -30,6 +52,9 @@ static int eld_limit_rates(struct snd_pcm_hw_params *params,
+ 	unsigned int rate_mask = 7, i;
+ 	const u8 *sad, *eld = rule->private;
+ 
++	if (params_is_iec958(params))
++		return 0;
++
+ 	sad = drm_eld_sad(eld);
+ 	if (sad) {
+ 		c = hw_param_interval_c(params, SNDRV_PCM_HW_PARAM_CHANNELS);
+@@ -59,6 +84,9 @@ static int eld_limit_channels(struct snd_pcm_hw_params *params,
+ 	unsigned int i;
+ 	const u8 *sad, *eld = rule->private;
+ 
++	if (params_is_iec958(params))
++		return 0;
++
+ 	sad = drm_eld_sad(eld);
+ 	if (sad) {
+ 		unsigned int rate_mask = 0;
+@@ -83,13 +111,15 @@ int snd_pcm_hw_constraint_eld(struct snd_pcm_runtime *runtime, void *eld)
+ 
+ 	ret = snd_pcm_hw_rule_add(runtime, 0, SNDRV_PCM_HW_PARAM_RATE,
+ 				  eld_limit_rates, eld,
+-				  SNDRV_PCM_HW_PARAM_CHANNELS, -1);
++				  SNDRV_PCM_HW_PARAM_CHANNELS,
++				  SNDRV_PCM_HW_PARAM_FORMAT, -1);
+ 	if (ret < 0)
+ 		return ret;
+ 
+ 	ret = snd_pcm_hw_rule_add(runtime, 0, SNDRV_PCM_HW_PARAM_CHANNELS,
+ 				  eld_limit_channels, eld,
+-				  SNDRV_PCM_HW_PARAM_RATE, -1);
++				  SNDRV_PCM_HW_PARAM_RATE,
++				  SNDRV_PCM_HW_PARAM_FORMAT, -1);
+ 
+ 	return ret;
+ }

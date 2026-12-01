@@ -1,0 +1,1670 @@
+diff --git a/meson.build b/meson.build
+index e3766c4e1..1157b2d21 100644
+--- a/meson.build
++++ b/meson.build
+@@ -1,5 +1,5 @@
+ project('mpv',
+-        'c',
++        'c', 'cpp',
+         license: ['GPL2+', 'LGPL2.1+'],
+         license_files: ['LICENSE.GPL', 'LICENSE.LGPL', 'Copyright'],
+         version: files('./MPV_VERSION'),
+@@ -239,6 +239,7 @@ sources = files(
+     'video/out/filter_kernels.c',
+     'video/out/terminal_swapchain.c',
+     'video/out/gpu/context.c',
++    'video/out/vo_zion.c',
+     'video/out/gpu/error_diffusion.c',
+     'video/out/gpu/hwdec.c',
+     'video/out/gpu/lcms.c',
+@@ -1838,6 +1839,9 @@ major = client_h_define.split('|')[0].split('<<')[0].strip('() ')
+ minor = client_h_define.split('|')[1].strip('() ')
+ client_api_version = major + '.' + minor + '.0'
+ 
++# vo_zion's renderer calls GLES directly (mpv otherwise loads GL at runtime).
++dependencies += dependency('zion_render', required: true)
++
+ libmpv = library('mpv', sources, dependencies: dependencies, gnu_symbol_visibility: 'hidden',
+                  include_directories: incdir_public,
+                  link_args: cc.get_supported_link_arguments(['-Wl,-Bsymbolic']),
+diff --git a/video/out/vo.c b/video/out/vo.c
+index c90a55cc4..efa154a16 100644
+--- a/video/out/vo.c
++++ b/video/out/vo.c
+@@ -66,12 +66,14 @@ extern const struct vo_driver video_out_wlshm;
+ extern const struct vo_driver video_out_tct;
+ extern const struct vo_driver video_out_sixel;
+ extern const struct vo_driver video_out_kitty;
++extern const struct vo_driver video_out_zion;
+ 
+ static const struct vo_driver *const video_out_drivers[] =
+ {
+     // high-quality and well-supported VOs first:
+     &video_out_gpu_next,
+     &video_out_gpu,
++    &video_out_zion,
+ 
+ #if HAVE_VDPAU
+     &video_out_vdpau,
+diff --git a/video/out/vo_zion.c b/video/out/vo_zion.c
+new file mode 100644
+index 000000000..dd125b9a7
+--- /dev/null
++++ b/video/out/vo_zion.c
+@@ -0,0 +1,1615 @@
++// vo_zion: mpv video output that renders through the Zion fused pass.
++//
++// mpv keeps demux/decode/audio/sync; this VO replaces the whole libplacebo
++// render chain with one fused pass:
++//
++//   P010 frame (rkmpp-copy) -> upload -> fused tone map + grade -> panel
++//
++// Context creation, EGL/DRM modesetting and presentation come from mpv's
++// ra_ctx/ra_swapchain, so there is no platform code here. OSD/subtitles are
++// deliberately not implemented yet.
++#include "config.h"
++
++#include <EGL/egl.h>
++#include <EGL/eglext.h>
++#include <errno.h>
++#include <fcntl.h>
++#include <libavutil/buffer.h>
++#include <libavutil/hwcontext_drm.h>
++#include <libplacebo/colorspace.h>
++#include <math.h>
++#include <pthread.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/stat.h>
++#include <unistd.h>
++#include <xf86drm.h>
++
++#include "common/common.h"
++#include "common/msg.h"
++#include "options/m_config.h"
++#include "osdep/timer.h"
++#include "sub/osd.h"
++#include "video/img_format.h"
++#include "video/mp_image.h"
++#include "video/out/drm_common.h"
++#include "video/out/gpu/context.h"
++#include "video/out/gpu/ra.h"
++#include "video/out/vo.h"
++
++#include "zion_render.h"
++
++struct priv {
++    struct ra_ctx *ctx;
++    struct zion_render *zr;
++    int zeroCopy;    // ZION_ZC=1: accept DRMPRIME (dmabuf) instead of P010
++    int srcW, srcH;
++    int outW, outH;
++    int dvOn;        // ZION_DV=0 renders the base layer only (A/B instrument)
++    int dvEnv;      // ZION_DV was set explicitly: the control file must not override it
++    // What the SOURCE is, not what the display is: 1 = gamma-encoded SDR, 0 =
++    // PQ/HLG (or a DV frame, whose RPU defines its own mapping). Cached so the
++    // renderer is only told when it changes. Without this every file — SDR
++    // included — ran through the PQ tone map, which is what made an SDR title
++    // look corrupted on this chain.
++    int srcSdr;
++    struct zion_post post;  // post chain; dither on by default (VP parity)
++    const char *snapPath;   // ZION_SNAP: write the last drawn frame on teardown
++    double lastPts;         // PTS of the latched frame, for like-for-like diffs
++    // Live controls. mpv's IPC cannot reach a VO, and this build has no Lua,
++    // so a small key daemon (tools/dv-p7/zionkeys.py) writes ZION_CTL and the
++    // VO applies it. Polled at 5 Hz, which is invisible next to the work done.
++    const char *ctlPath;
++    double ctlNext;
++    // Control-file watcher thread: mpv draws nothing while paused, so a live
++    // setting would not reach draw_frame (where the poll lives). The thread
++    // stats the file and asks the core for a redraw via vo_redraw(), which is
++    // thread-safe and redraws the CURRENT frame. No seeks.
++    pthread_t ctlThread;
++    int ctlThreadRun;
++    int ctlThreadStarted;
++    // The control file's stamp, so a change is read even if the 5 Hz gate has
++    // not expired (a paused frame is woken by a same-position seek; that one
++    // redraw is the only chance to see the new file).
++    long long ctlStamp;
++    long long ctlSize;
++    int ctlGrade;           // 1 = grade on
++    int ctlDv;              // last DV mode taken from the control file
++    // Live post-chain and tone controls. -1 = not yet taken from the control
++    // file. These are what the page's rows drive; each one changes the picture
++    // within one 200 ms poll.
++    int ctlDeband, ctlDither, ctlMc, ctlFullMc;
++    int ctlTone, ctlAuto;
++    int ctlMmr;             // DV MMR reshape grid: -1 unset, 0 exact, 64/96/128
++    int ctlDither10;        // output-quantiser dither: -1 unset, 0/1
++    // Windows chroma tuner + user taste trims (ps_ml_chroma / ps_ml_taste).
++    // Defaults are the Windows shipped values; the control file drives them
++    // live, and chroma stays an explicit user switch.
++    struct zion_taste taste;
++    int ctlTrim;            // exposure trim in thirds of a stop, -5..+5
++    float ctlNits;          // SDR display white (the curve's reference)
++    int ctlGLut;            // grade LUT grid: -1 unset, 0 exact, else 32/64/96
++    float hiDesat;          // hdr.hiDesat dial (0 = off)
++    // hdr.gamutCap: the 709 capacity target. 1.0 = no mapping (Windows
++    // default); below 1 compresses out-of-triangle colour toward its neutral.
++    // It is a chain input, so moving it rebuilds the grade LUT once.
++    float gamutCap;
++    // hdr.outputGamut: 0 = BT.709, 1 = BT.2020, 2 = DCI-P3 (D65), 3 = follow
++    // source. Live; also sets the connector Colorspace.
++    int outGamut;
++    // Debug comparison modes (Windows passthroughs) and the live PNG snapshot.
++    // srcpass = raw source signal (hdr.hdrPass); gradepass = tone curve with the
++    // Zion grade bypassed (zion.debugCopyShaders).
++    int srcPass, gradePass;
++    int ctlSnap;             // last snap counter taken from the control file
++    int ctlInfo;             // INFO overlay level (0 off, 1 quick, 2 details)
++    unsigned infoTex;        // cached texture of the shell's card (raw RGBA)
++    int infoW, infoH;        // its pixel size
++    // Subtitle/OSD textures are IDENTICAL every frame while a subtitle is on
++    // screen; re-uploading them per frame was measured as a stutter source
++    // (a full-width band is ~10 MB per frame). Cache by source pointer+geometry.
++    struct {
++        const void *ptr;
++        int w, h, stride, fmt;
++        unsigned tex;
++    } osdCache[4];
++    int snapNow;             // write the next drawn frame as PNG
++    const char *snapPng;     // ZION_SNAP_PNG, default /tmp/zion_snap.png
++    int toneOn;             // the tone curve is being applied
++    // What was last pushed to zion_render_set_passthrough(). "Tone map off" and
++    // "source passthrough" are the SAME functionality: both must emit the
++    // decoded source signal (raw PQ/BT.2020) with no curve, matrix, grade or
++    // encode. Merely disabling the curve left the rest of the conversion chain
++    // running, which is what made an "off" picture dim rather than raw.
++    int passApplied;
++    float gradeOn;
++    int proofPend;          // a mode changed; prove the next draw used it
++    // What the shell needs to PLACE subtitles, published to a file: the shell
++    // owns mpv's IPC and therefore sub-pos, but only this process can see the
++    // frame. ZION_FACTS (default /tmp/zion_facts).
++    const char *factsPath;
++    double factsNext;
++    int subTop, subBot;     // last block seen, in SOURCE rows (kept across cues)
++    unsigned subFrame;      // scene-statistics frame it came from
++    double subAt;           // when it was seen (retention below)
++    int doviNow;            // the last frame carried a Dolby Vision RPU
++    int dvEl;               // ...with the enhancement layer bound and composed
++    int dvNlq;              // ...and a residual in it (a FULL enhancement layer)
++    int factsNls;           // last published nls flag, for the log
++    int autoOn;             // AUTO grade requested and available
++    int haveTone;           // apply_params has run (the tone map is configured)
++    // ZION_PRESENT=kms: the library owns the display. This process then owns the
++    // EGL context the library imports on, and mpv's ra_ctx is never created.
++    int useKms;
++    int cardFd;
++    int kmsW, kmsH;
++    void *gbm;
++    EGLDisplay edpy;
++    EGLContext ectx;
++    EGLSurface esurf;
++};
++
++// A usable mapping always has a ycc_to_rgb matrix (row sums ~1.17/1.0/2.15 in
++// BT.2020 limited range). An RPU that failed to parse can arrive with zeros,
++// and a zero matrix renders a black frame; fall back to the base layer then.
++static bool dv_degenerate(const struct zion_dv_meta *dv)
++{
++    double mag = 0;
++    for (int i = 0; i < 9; i++)
++        mag += fabs(dv->ycc_to_rgb[i]);
++    return !(mag > 1e-3);
++}
++
++// Copy the RPU mapping out of mpv's pl_dovi_metadata into the renderer's flat
++// struct. Everything the shader needs is already normalised there, except the
++// matrices, which are row-major in both places.
++static void fill_dv(struct zion_dv_meta *dv, const struct pl_dovi_metadata *md,
++                    int haveEl, int bitDepth)
++{
++    memset(dv, 0, sizeof(*dv));
++    dv->on = 1;
++    dv->bl_bit_depth = bitDepth;
++    dv->nlq_active = (md->nlq_active && haveEl) ? 1 : 0;
++    for (int i = 0; i < 3; i++)
++        dv->nonlinear_offset[i] = md->nonlinear_offset[i];
++    for (int r = 0; r < 3; r++) {
++        for (int c = 0; c < 3; c++) {
++            dv->ycc_to_rgb[r * 3 + c] = md->nonlinear.m[r][c];
++            dv->rgb_to_lms[r * 3 + c] = md->linear.m[r][c];
++        }
++    }
++    for (int c = 0; c < 3; c++) {
++        const struct pl_reshape_data *comp = &md->comp[c];
++        int n = MPCLAMP(comp->num_pivots, 0, 9);
++        dv->num_pivots[c] = n;
++        for (int i = 0; i < n; i++)
++            dv->pivots[c][i] = comp->pivots[i];
++        for (int i = 0; i < n - 1 && i < 8; i++) {
++            dv->method[c][i] = comp->method[i];
++            // An MMR segment leaves poly_coeffs unset upstream; give it the
++            // identity so the ZION_MMR=0 fallback renders the untouched signal
++            // instead of whatever the buffer happened to hold.
++            if (comp->method[i] == 0) {
++                for (int k = 0; k < 3; k++)
++                    dv->poly[c][i][k] = comp->poly_coeffs[i][k];
++            } else {
++                dv->poly[c][i][0] = 0.0f;
++                dv->poly[c][i][1] = 1.0f;
++                dv->poly[c][i][2] = 0.0f;
++            }
++            // mmr_order/mmr_constant/mmr_coeffs are only populated for MMR segments
++// upstream; for polynomial segments they are whatever the buffer held. Zeroing
++// the order is what keeps a polynomial segment off the MMR path — leaving it
++// in produced a black luma (garbage order >= 1 with garbage coefficients).
++            dv->mmr_order[c][i] = comp->method[i] == 1 ? comp->mmr_order[i] : 0;
++            dv->mmr_constant[c][i] = comp->method[i] == 1 ? comp->mmr_constant[i] : 0.0f;
++            for (int j = 0; j < 3; j++)
++                for (int k = 0; k < 7; k++)
++                    dv->mmr_coeffs[c][i][j][k] =
++                        comp->method[i] == 1 ? comp->mmr_coeffs[i][j][k] : 0.0f;
++        }
++        dv->nlq_offset[c] = md->nlq[c].offset;
++        dv->nlq_slope[c] = md->nlq[c].deadzone_slope;
++        dv->nlq_threshold[c] = md->nlq[c].deadzone_threshold;
++        dv->nlq_max[c] = md->nlq[c].hdr_in_max;
++    }
++}
++
++// Does the enhancement layer actually carry both planes?
++//
++// On the P010 path each plane is its own pointer. On the dmabuf path a frame is
++// ONE AVDRMFrameDescriptor in planes[0] and mpv leaves planes[1] NULL, so
++// testing planes[1] there answers "no EL" for every frame and silently drops
++// the FEL residual (it did: zero-copy DV rendered byte-identically to DV off).
++static bool el_has_planes(const struct mp_image *el)
++{
++    if (!el || !el->planes[0])
++        return false;
++    if (el->imgfmt == IMGFMT_DRMPRIME) {
++        const struct AVDRMFrameDescriptor *d =
++            (const struct AVDRMFrameDescriptor *)el->planes[0];
++        return d->nb_layers >= 1 && d->layers[0].nb_planes >= 2;
++    }
++    return el->planes[1] != NULL;
++}
++
++// libgbm's header is not installed here; these are its stable C entry points.
++extern void *gbm_create_device(int fd);
++extern void gbm_device_destroy(void *gbm);
++#define EGL_PLATFORM_GBM_KHR 0x31D7
++
++typedef EGLDisplay (*PFN_getplatformdisplayext)(EGLenum, void *, const EGLint *);
++
++// ZION_PRESENT=kms: an EGL context of our own on the DRM device, and the
++// display taken from whoever held it. libzion_render imports its scanout
++// buffers on THIS context and flips them itself, so nothing here goes through
++// mpv's swapchain.
++static int kms_egl_up(struct vo *vo)
++{
++    struct priv *p = vo->priv;
++    p->cardFd = open("/dev/dri/card0", O_RDWR);
++    if (p->cardFd < 0) {
++        MP_ERR(vo, "zion: open /dev/dri/card0: %s\n", strerror(errno));
++        return -1;
++    }
++    if (drmSetMaster(p->cardFd) != 0)
++        MP_WARN(vo, "zion: drmSetMaster failed; a compositor holds the display\n");
++    p->gbm = gbm_create_device(p->cardFd);
++    PFN_getplatformdisplayext getdpy = (PFN_getplatformdisplayext)
++        eglGetProcAddress("eglGetPlatformDisplayEXT");
++    p->edpy = (getdpy && p->gbm) ? getdpy(EGL_PLATFORM_GBM_KHR, p->gbm, NULL)
++                                 : eglGetDisplay(EGL_DEFAULT_DISPLAY);
++    EGLint ma = 0, mi = 0;
++    if (p->edpy == EGL_NO_DISPLAY || !eglInitialize(p->edpy, &ma, &mi)) {
++        MP_ERR(vo, "zion: eglInitialize failed (0x%x)\n", eglGetError());
++        return -1;
++    }
++    eglBindAPI(EGL_OPENGL_ES_API);
++    const EGLint ca[] = {EGL_SURFACE_TYPE, EGL_PBUFFER_BIT,
++                         EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
++                         EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8,
++                         EGL_NONE};
++    EGLConfig cfg = 0;
++    EGLint n = 0;
++    if (!eglChooseConfig(p->edpy, ca, &cfg, 1, &n) || n < 1) {
++        MP_ERR(vo, "zion: no pbuffer EGL config\n");
++        return -1;
++    }
++    const EGLint pa[] = {EGL_WIDTH, 16, EGL_HEIGHT, 16, EGL_NONE};
++    p->esurf = eglCreatePbufferSurface(p->edpy, cfg, pa);
++    const EGLint xa[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
++    p->ectx = eglCreateContext(p->edpy, cfg, EGL_NO_CONTEXT, xa);
++    if (p->esurf == EGL_NO_SURFACE || p->ectx == EGL_NO_CONTEXT ||
++        !eglMakeCurrent(p->edpy, p->esurf, p->esurf, p->ectx)) {
++        MP_ERR(vo, "zion: no ES3 context on the GBM display\n");
++        return -1;
++    }
++    MP_INFO(vo, "zion: EGL %s (GBM display, presenter mode)\n",
++            (const char *)eglQueryString(p->edpy, EGL_VENDOR));
++    return 0;
++}
++
++// Subtitles, drawn by us over the picture instead of burned in by --vf=sub.
++//
++// mpv converts whatever the renderer produced (PGS bitmaps, libass glyphs) to
++// the formats we declare; asking for BGRA only means one upload format and no
++// libass types in this file. The bitmaps are premultiplied and top-down, which
++// is what the library's overlay pass expects.
++static void osd_cb(void *ctx, struct sub_bitmaps *imgs)
++{
++    struct vo *vo = ctx;
++    struct priv *p = vo->priv;
++    static int seen = 0;
++    if (seen < 4) {
++        seen++;
++        MP_ERR(vo, "zionosd: cb format=%d parts=%d\n",
++               imgs ? (int)imgs->format : -1, imgs ? imgs->num_parts : -1);
++    }
++    if (!imgs || imgs->format != SUBBITMAP_BGRA || !p->zr)
++        return;
++    for (int i = 0; i < imgs->num_parts; i++) {
++        struct sub_bitmap *b = &imgs->parts[i];
++        if (seen <= 4)
++            MP_ERR(vo, "zionosd: part %d %dx%d at %d,%d dst %dx%d stride %d "
++                   "video_cs=%d\n", i, b->w, b->h, b->x, b->y, b->dw, b->dh,
++                   b->stride, b->bgra.video_color_space ? 1 : 0);
++        // What the bitmap actually CONTAINS decides whether the overlay must
++        // colour-map it: white arrives at 255 in display space, at ~148 if it is
++        // PQ-encoded (0.58), and a low max alpha means the glyph is translucent.
++        static int probed = 0;
++        if (probed < 3) {
++            probed++;
++            unsigned mx = 0, ma = 0;
++            const unsigned char *px = (const unsigned char *)b->bitmap;
++            for (int y = 0; y < b->h; y += 2) {
++                const unsigned char *row = px + (size_t)y * b->stride;
++                for (int x = 0; x < b->w; x += 2) {
++                    const unsigned char *p4 = row + (size_t)x * 4;
++                    unsigned m = p4[0] > p4[1] ? p4[0] : p4[1];
++                    if (p4[2] > m) m = p4[2];
++                    if (m > mx) mx = m;
++                    if (p4[3] > ma) ma = p4[3];
++                }
++            }
++            MP_ERR(vo, "zionosd: bitmap max RGB=%u alpha=%u video_cs=%d "
++                   "fmt=%d\n", mx, ma, b->bgra.video_color_space ? 1 : 0,
++                   (int)imgs->format);
++        }
++        if (!b->bitmap || b->w <= 0 || b->h <= 0)
++            continue;
++        // fmt bit 2: the bitmap is in the video's colour space (PQ for HDR), so
++        // the overlay pass must map it to our SDR output or it reads as grey.
++        const int fmt = b->bgra.video_color_space ? 2 : 0;
++        unsigned tex = 0;
++        for (int k = 0; k < 4; k++) {
++            if (p->osdCache[k].tex && p->osdCache[k].ptr == b->bitmap &&
++                p->osdCache[k].w == b->w && p->osdCache[k].h == b->h &&
++                p->osdCache[k].stride == b->stride &&
++                p->osdCache[k].fmt == fmt) {
++                tex = p->osdCache[k].tex;
++                break;
++            }
++        }
++        if (!tex) {
++            tex = zion_render_overlay_upload(p->zr, b->bitmap, b->w, b->h,
++                                             b->stride, fmt);
++            if (tex) {
++                static int next = 0;
++                p->osdCache[next].ptr = b->bitmap;
++                p->osdCache[next].w = b->w;
++                p->osdCache[next].h = b->h;
++                p->osdCache[next].stride = b->stride;
++                p->osdCache[next].fmt = fmt;
++                p->osdCache[next].tex = tex;
++                next = (next + 1) & 3;
++            }
++        }
++        if (tex)
++            zion_render_overlay_add(p->zr, tex, b->x, b->y, b->dw, b->dh);
++    }
++}
++
++// `vpts` is the VIDEO pts in seconds (mp_image->pts), not frame->pts: the latter
++// is int64 mp_time_ns realtime, and handing that to osd_draw looks up subtitles
++// at a time that does not exist, so nothing is ever returned.
++//
++// The OSD rect is deliberately the PANEL, because that is the space the overlay
++// pass draws in: the subtitles are scaled into it by mpv, and their rects then
++// land 1:1 on the scanout buffer.
++// The shell renders the INFO card (Cairo, 1920x1080) into a raw BGRA file:
++//   "ZINF", int32 w, int32 h, int32 stride, then stride*h premultiplied BGRA.
++// Loaded ONCE per INFO press; the overlay pass then composites the cached
++// texture every frame, which is what keeps the card off the per-frame upload
++// path (the ASS stopgap was re-uploading ~10 MB every frame and stuttered).
++static void load_info_raw(struct priv *p)
++{
++    FILE *f = fopen("/tmp/zion_info.rgba", "rb");
++    if (!f) {
++        p->infoTex = 0;
++        return;
++    }
++    char magic[4] = {0};
++    int w = 0, h = 0, stride = 0;
++    if (fread(magic, 1, 4, f) != 4 || memcmp(magic, "ZINF", 4) ||
++        fread(&w, 4, 1, f) != 1 || fread(&h, 4, 1, f) != 1 ||
++        fread(&stride, 4, 1, f) != 1 || w <= 0 || h <= 0 ||
++        stride < w * 4) {
++        fclose(f);
++        p->infoTex = 0;
++        return;
++    }
++    unsigned char *buf = malloc((size_t)stride * h);
++    if (!buf || fread(buf, 1, (size_t)stride * h, f) != (size_t)stride * h) {
++        fclose(f);
++        free(buf);
++        p->infoTex = 0;
++        return;
++    }
++    fclose(f);
++    p->infoTex = zion_render_overlay_upload(p->zr, buf, w, h, stride, 0);
++    p->infoW = w;
++    p->infoH = h;
++    free(buf);
++    fprintf(stderr, "zionosd: info overlay %dx%d tex=%u\n", w, h, p->infoTex);
++}
++
++static void collect_osd(struct vo *vo, double vpts)
++{
++    struct priv *p = vo->priv;
++    zion_render_overlay_begin(p->zr);
++    if (!vo->osd)
++        return;
++    struct mp_osd_res res;
++    memset(&res, 0, sizeof res);
++    res.w = p->outW > 0 ? p->outW : 1280;
++    res.h = p->outH > 0 ? p->outH : 720;
++    res.display_par = 1.0;
++    static int once = 0;
++    if (once < 2) {
++        once++;
++        MP_ERR(vo, "zionosd: res %dx%d vpts %.3f\n", res.w, res.h, vpts);
++    }
++    bool fmts[SUBBITMAP_COUNT] = {false};
++    fmts[SUBBITMAP_BGRA] = true;    // let mpv do any conversion for us
++    // draw_flags = 0: subtitles AND mpv's own OSD. mpv's show-text is the
++    // product's visual acknowledgement that a control reached the board
++    // ("Pause", "Chapter 3"); with OSD_DRAW_SUB_ONLY those messages were never
++    // composited into the frame. (This mpv has no OSD_DRAW_ALL name — the
++    // flags are SUB_FILTER/SUB_ONLY/OSD_ONLY, and 0 means "everything".)
++    osd_draw(vo->osd, res, vpts, 0, fmts, osd_cb, vo);
++    // INFO card: one cached texture, composited over the frame (and over any
++    // subtitle part below it).
++    if (p->ctlInfo > 0 && p->infoTex)
++        zion_render_overlay_add(p->zr, p->infoTex, 0, 0, p->outW, p->outH);
++}
++
++// Watches the control file and asks the core to redraw the current frame when
++// it changes. This is what makes live controls work while PAUSED: draw_frame is
++// the only place the file is polled, and a paused player draws only on redraw.
++struct ctl_watch_arg {
++    struct vo *vo;
++    struct priv *p;
++};
++static void *ctl_watch(void *arg) {
++    struct ctl_watch_arg *a = (struct ctl_watch_arg *)arg;
++    struct priv *p = a->p;
++    long long stamp = -1, size = -1;
++    while (p->ctlThreadRun) {
++        struct stat st;
++        if (stat(p->ctlPath, &st) == 0) {
++            const long long s = (long long)st.st_mtim.tv_sec * 1000000000LL +
++                                st.st_mtim.tv_nsec;
++            if (s != stamp || (long long)st.st_size != size) {
++                stamp = s;
++                size = (long long)st.st_size;
++                if (p->haveTone) vo_redraw(a->vo);
++            }
++        }
++        usleep(120 * 1000);
++    }
++    free(a);
++    return NULL;
++}
++
++static int preinit(struct vo *vo)
++{
++    struct priv *p = vo->priv;
++
++    // ZION_PRESENT=kms: the library owns the display (10-bit XB30+AFBC buffers,
++    // flipped by libzion_render). This VO then borrows nothing from mpv's
++    // ra_ctx: no swapchain, no modesetting, no vsync from the swapchain. The
++    // vendor EGL has no 10-bit window config, so this is the only way a rendered
++    // frame reaches the panel at 10 bits.
++    {
++        const char *pres = getenv("ZION_PRESENT");
++        p->useKms = pres && !strcmp(pres, "kms");
++    }
++    if (p->useKms) {
++        if (kms_egl_up(vo) < 0)
++            return -1;
++    } else {
++        struct ra_ctx_opts *ctx_opts =
++            mp_get_config_group(vo, vo->global, &ra_ctx_conf);
++        p->ctx = ra_ctx_create(vo, *ctx_opts);
++        talloc_free(ctx_opts);
++        if (!p->ctx)
++            return -1;
++    }
++
++    p->zr = zion_render_new();
++    if (!p->zr) {
++        MP_ERR(vo, "zion renderer init failed\n");
++        return -1;
++    }
++    if (p->useKms) {
++        struct zion_present_cfg pc;
++        memset(&pc, 0, sizeof pc);
++        pc.cardFd = p->cardFd;
++        pc.depth = 10;
++        // The rate to drive: ZION_PRESENT_HZ pins one (47.952 for 23.976 film,
++        // or 23.976 for a 1:1). 0 keeps the connector's preferred mode.
++        {
++            const char *hz = getenv("ZION_PRESENT_HZ");
++            pc.targetHz = hz ? atof(hz) : 0.0;
++        }
++        // Panel size to drive. 0/0 = the connector's preferred mode. Full 4K is
++        // the measurement target, but at 3840x2160 the 600 MHz TMDS budget only
++        // allows 10-bit RGB up to about 30 Hz, and the panel may refuse the mode
++        // outright — the presenter falls back to the preferred mode if so.
++        {
++            const char *w = getenv("ZION_PRESENT_W");
++            const char *h = getenv("ZION_PRESENT_H");
++            pc.width = w ? atoi(w) : 0;
++            pc.height = h ? atoi(h) : 0;
++        }
++        // Triple buffered by default. On this image CmaTotal is 128 MB and a buffer is
++// ~30 MB (3440 wide, over-allocated 1.5x in height for AFBC), so 3 buffers take
++// 70% of all contiguous memory and the pool drains to 0 during playback, which
++// is where the freezes come from. ZION_PRESENT_BUF=2 is the fallback until the
++// image reserves more CMA.
++        {
++            const char *b = getenv("ZION_PRESENT_BUF");
++            pc.nbuf = b ? atoi(b) : 3;
++        }
++        pc.colorspace = -1;     // SDR output: do not claim BT.2020
++        pc.quant = -1;
++        if (!zion_render_present_init(p->zr, &pc)) {
++            MP_ERR(vo, "zion: KMS presenter failed\n");
++            return -1;
++        }
++        zion_render_present_size(p->zr, &p->kmsW, &p->kmsH);
++        vo->dwidth = p->kmsW;
++        vo->dheight = p->kmsH;
++        MP_INFO(vo, "zion: KMS presenter %dx%d, 10-bit scanout\n", p->kmsW,
++                p->kmsH);
++    }
++    // Output primaries: the converter matrix, the 709 capacity gate, and the
++    // connector Colorspace. BT.709 is the Windows default and the sink's
++    // existing mode, so this is a no-op when the row is left alone.
++    zion_render_set_output_gamut(p->zr, p->outGamut);
++    // Debug comparison modes (off unless requested by env or the control file).
++    // The ONE place passthrough is decided is BELOW, after every default and
++    // environment read: reading p->toneOn here (before it is initialised) made
++    // it 0 = "tone map off", so every file started in raw passthrough until the
++    // switch was toggled.
++    zion_render_set_grade_bypass(p->zr, p->gradePass);
++    // Scene statistics (ML features + bar bounds). Instrument for now: the AUTO
++    // grade and NLS both consume them, and ZION_FEATLOG dumps what the detector
++    // sees so the bars can be checked against a known letterbox.
++    {
++        const char *fe = getenv("ZION_FEATURES");
++        if (fe && fe[0] != '0') {
++            zion_render_features_enable(p->zr, 1);
++            MP_INFO(vo, "zion: scene statistics on\n");
++        }
++    }
++    // AUTO is the product default: the models predict per scene. The frozen
++    // constants are a test artefact, so an explicit ZION_ML_AUTO=0 is the only
++    // way back to them (A/B), and if AUTO cannot run the library disables the
++    // grade rather than falling back to them.
++    {
++        const char *au = getenv("ZION_ML_AUTO");
++        const int want = au ? (au[0] != '0') : 1;
++        if (want) {
++            const char *dir = getenv("ZION_ML_DIR");
++            if (zion_render_auto_grade(p->zr, 1, dir)) {
++                p->autoOn = 1;
++                MP_INFO(vo, "zion: AUTO grade on (models: %s)\n",
++                        dir ? dir : "default");
++            } else {
++                MP_WARN(vo, "zion: AUTO grade requested but unavailable\n");
++            }
++        } else {
++            MP_INFO(vo, "zion: AUTO grade off — frozen constants (A/B)\n");
++        }
++    }
++    const char *zc = getenv("ZION_ZC");
++    p->zeroCopy = (zc && zc[0] == '1');
++    MP_INFO(vo, "zion: zero-copy %s\n", p->zeroCopy ? "on (DRMPRIME)" : "off (P010)");
++    // DV composition is on unless explicitly disabled, so the base-layer
++    // picture can be A/B'd without a rebuild.
++    const char *dv = getenv("ZION_DV");
++    // 1 (default) = full compose, 0 = base layer only (A/B), 2 = RPU mapping
++    // without the FEL residual (isolates the EL contribution).
++    p->dvOn = dv ? atoi(dv) : 1;
++    p->dvEnv = dv != NULL;
++    p->snapPath = getenv("ZION_SNAP");
++    p->ctlPath = getenv("ZION_CTL");
++    if (!p->ctlPath)
++        p->ctlPath = "/tmp/zion_ctl";
++    p->factsPath = getenv("ZION_FACTS");
++    if (!p->factsPath || !p->factsPath[0])
++        p->factsPath = "/tmp/zion_facts";
++    p->subTop = p->subBot = -1;
++    p->factsNls = -1;
++    p->ctlGrade = -1;          // unknown until the first poll
++    p->ctlDv = -1;
++    p->ctlDeband = -1;
++    p->ctlDither = -1;
++    p->ctlMc = -1;
++    p->ctlFullMc = -1;
++    p->ctlTone = -1;
++    p->ctlAuto = -1;
++    p->ctlMmr = -1;
++    p->ctlDither10 = -1;
++    p->ctlGLut = -1;
++    p->ctlTrim = 0;
++    // The display white the tone curve maps against. Live from the control
++    // file: m = nits / ctlNits, so a higher value darkens the picture, and the
++    // ceiling fallback is 4.8 x ctlNits. It used to be hardcoded at 120 here.
++    p->ctlNits = 120.0f;
++    p->taste.chromaOn = 1;      // Windows ships the tuner enabled
++    p->taste.neutral = 1.20f;
++    p->taste.fire = 1.30f;   // config says 1.35; Windows clamps it to 1.3
++    p->taste.knee = 0.55f;
++    p->taste.skin = 0.95f;
++    p->taste.shadow = 0.0f;
++    p->taste.punch = 0.0f;
++    p->hiDesat = 0.0f;
++    p->gamutCap = 1.0f;      // no mapping, the Windows default
++    p->outGamut = 0;         // BT.709 SDR out, the Windows default
++    p->srcPass = 0;
++    p->gradePass = 0;
++    p->ctlSnap = 0;
++    p->snapNow = 0;
++    p->snapPng = getenv("ZION_SNAP_PNG");
++    if (!p->snapPng || !p->snapPng[0]) p->snapPng = "/tmp/zion_snap.png";
++    // Watcher: live controls must apply even when the player is paused.
++    p->ctlThreadRun = 1;
++    {
++        struct ctl_watch_arg *a =
++            (struct ctl_watch_arg *)calloc(1, sizeof *a);
++        if (a) {
++            a->vo = vo;
++            a->p = p;
++            if (pthread_create(&p->ctlThread, NULL, ctl_watch, a) == 0)
++                p->ctlThreadStarted = 1;
++            else {
++                free(a);
++                p->ctlThreadRun = 0;
++            }
++        }
++    }
++    {
++        // Headless A/B overrides. The dials are ints on the rail (-5..+5); the
++        // shader takes them normalised, so divide here once.
++        const char *e = getenv("ZION_CHROMA");
++        if (e) p->taste.chromaOn = atoi(e) != 0;
++        if ((e = getenv("ZION_CNEUTRAL"))) p->taste.neutral = (float)atof(e);
++        if ((e = getenv("ZION_CFIRE"))) p->taste.fire = (float)atof(e);
++        if ((e = getenv("ZION_CKNEE"))) p->taste.knee = (float)atof(e);
++        if ((e = getenv("ZION_CSKIN"))) p->taste.skin = (float)atof(e);
++        if ((e = getenv("ZION_SHADOW"))) p->taste.shadow = (float)atof(e) / 5.0f;
++        if ((e = getenv("ZION_PUNCH"))) p->taste.punch = (float)atof(e) / 5.0f;
++        if ((e = getenv("ZION_TRIM"))) p->ctlTrim = atoi(e);
++        if ((e = getenv("ZION_HIDESAT"))) p->hiDesat = (float)atof(e);
++        if ((e = getenv("ZION_GAMUT"))) p->gamutCap = (float)atof(e);
++        if ((e = getenv("ZION_OUTGAMUT"))) p->outGamut = atoi(e);
++        if ((e = getenv("ZION_SRCPASS"))) p->srcPass = atoi(e) != 0;
++        if ((e = getenv("ZION_GRADEPASS"))) p->gradePass = atoi(e) != 0;
++        if ((e = getenv("ZION_GRADE_LUT"))) p->ctlGLut = atoi(e);
++    }
++    p->toneOn = 1;
++    p->gradeOn = 1.0f;
++    // NOW the effective passthrough can be decided: every default and env read
++    // above is in place, so this reflects what the file will actually run.
++    p->passApplied = (p->srcPass || !p->toneOn) ? 1 : 0;
++    zion_render_set_passthrough(p->zr, p->passApplied);
++    MP_INFO(vo, "zion: tone map %s at start (tone=%d srcpass=%d)\n",
++            p->passApplied ? "BYPASSED — raw source signal" : "on", p->toneOn,
++            p->srcPass);
++    // Post chain: the product profile — deband on, full MC OFF (not needed).
++    // The image area is the SOURCE resolution (see the renderer library),
++    // because
++    // NLS will map source -> panel later; the panel-fit rect is only the
++    // present target.
++    // "Use dithering" (the deband pass's grain) is not wired on either side
++    // yet: the VP engine hardcodes grain 0, so the player matches that.
++    // ZION_POST=0 disables the chain entirely (direct draw, pre-library path).
++    const char *postEnv = getenv("ZION_POST");
++    const int postOn = !(postEnv && postEnv[0] == '0');
++    p->post.ditherOn = 0;
++    // The deband/dither pass exists to hide 8-bit quantisation. With the 10-bit
++    // presenter that dither is pointless and the pass is a full source-resolution
++    // frame, measured at ~6 points of GPU load, so it is off there by default.
++    // ZION_POST=1 forces it back on for an A/B.
++    {
++        int deband = postOn;
++        if (p->useKms && !(postEnv && postEnv[0] == '1'))
++            deband = 0;
++        p->post.debandOn = deband;
++    }
++    p->post.debandThreshold = 32.0f;
++    p->post.debandRange = 12.0f;
++    p->post.debandGrain = 0.0f;
++    p->post.mcOn = 0;
++    // Measurement knobs: the deband/dither/MC chain is off by default at 10-bit
++    // because the dither's purpose is hiding 8-bit banding. These let it be put
++    // back on to measure what it costs.
++    {
++        const char *e = getenv("ZION_MC");
++        if (e && e[0] != '0') p->post.mcOn = 1;
++        // MPC-BE's own micro-contrast, fused INTO the deband pass: one extra
++        // pass instead of the full 9-tap MC's two, which at 4K is the difference
++        // between affordable and not.
++        e = getenv("ZION_DEBANDMC");
++        if (e && e[0] != '0') p->post.debandMcOn = 1;
++        e = getenv("ZION_DITHER");
++        if (e && e[0] != '0') {
++            p->post.ditherOn = 1;
++            p->post.ditherGrain = 16.0f;   // MPC-BE's mild default
++        }
++    }
++    p->post.mcStrength = 0.15f;
++    p->post.mcZoneLo = 0.15f;
++    p->post.mcRatioCap = 1.4f;
++    // NLS: off unless asked. When on, the warp owns the panel rect and the
++    // active area comes from the bar detector (the fit rect below is then
++    // unused). ZION_NLS=1 enables it for the panel test.
++    {
++        const char *nls = getenv("ZION_NLS");
++        p->post.nlsOn = (nls && nls[0] != '0') ? 1 : 0;
++    }
++    p->post.nlsStrength = 1.0f;
++    p->post.nlsCenter = 0.45f;
++    p->post.nlsCurve = 1.2f;
++    p->post.nlsAxis = 1;          // horizontal: the 2.39 -> 2.389 case
++    p->post.nlsSplit = 0.5f;
++    p->post.nlsMaxStretch = 1.4f; // Max distortion budget
++    p->post.nlsBarFill = 1.0f;    // bars fully removed
++    // Seed the control-file comparisons from what this process is ACTUALLY
++    // running, so a key is applied only when it changes the picture.
++    p->ctlDeband = p->post.debandOn;
++    p->ctlDither = p->post.ditherOn;
++    p->ctlMc = p->post.debandMcOn;
++    p->ctlFullMc = p->post.mcOn;
++    p->ctlTone = p->toneOn;
++    p->ctlAuto = p->autoOn;
++    MP_INFO(vo, "zion: DV composition %s\n", p->dvOn ? "on" : "off");
++    return 0;
++}
++
++static int query_format(struct vo *vo, int format)
++{
++    // Offer ONE format family at a time. Advertising both makes mpv's
++    // f_autoconvert fall back to the P010 copy when its ra hw-uploader fails,
++    // which is exactly the copy zero-copy is meant to remove.
++    // ZION_ZC=1 selects the dmabuf path (--hwdec=rkmpp); default is P010
++    // (--hwdec=rkmpp-copy).
++    struct priv *p = vo->priv;
++    return format == (p->zeroCopy ? IMGFMT_DRMPRIME : IMGFMT_P010);
++}
++
++static void apply_params(struct vo *vo)
++{
++    struct priv *p = vo->priv;
++    // Shipped oracle defaults: gamut cap 1.0, hi-desat 0, model grade on the DV
++// path. gradeOn is live (see poll_ctl). The exposure trim is the rail's
++// hdr.exposureTrim in thirds of a stop, applied PRE-curve exactly like
++// Windows' Gt7TrimGain: gain = 2^(trim/3).
++    const float trimGain = powf(2.0f, (float)p->ctlTrim / 3.0f);
++    // The SDR white and its 4.8x ceiling are LIVE (control file "nits"). They
++    // used to be the constants 120 and 576, which is why the SDR-nits slider
++    // never changed the playing picture.
++    zion_render_params(p->zr, p->ctlNits, trimGain, 4.8f * p->ctlNits,
++                       p->gamutCap, 203.0f,
++                       p->gradeOn, 1.4809f, 0.2535f, 0.0894f,
++                       0.25f, 0.85f, 0.7649f, p->hiDesat, 0.0f);
++    // The chroma tuner and the taste trims are separate state: params() must
++    // not wipe them, and they must be live before the first frame.
++    zion_render_set_taste(p->zr, &p->taste);
++    p->haveTone = 1;
++}
++
++// Re-read the control file (ZION_CTL, default /tmp/zion_ctl). The key daemon
++// replaces it atomically, so a short read is never a partial value.
++static void poll_ctl(struct vo *vo)
++{
++    struct priv *p = vo->priv;
++    const double now = mp_time_sec();
++    struct stat st;
++    if (stat(p->ctlPath, &st) != 0)
++        return;
++    const long long stamp =
++        (long long)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec;
++    // A real change is read immediately; the time gate only limits no-op polls.
++    if (now < p->ctlNext && stamp == p->ctlStamp && st.st_size == p->ctlSize)
++        return;
++    p->ctlNext = now + 0.2;
++    p->ctlStamp = stamp;
++    p->ctlSize = (long long)st.st_size;
++
++    FILE *f = fopen(p->ctlPath, "r");
++    if (!f)
++        return;
++    int grade = p->ctlGrade;
++    int dv = p->dvOn;
++    int nls = p->post.nlsOn;
++    int deband = p->post.debandOn;
++    int dither = p->post.ditherOn;
++    int mc = p->post.debandMcOn;
++    int fullmc = p->post.mcOn;
++    int tone = p->toneOn;
++    int autoG = p->autoOn;
++    int mmr = p->ctlMmr;
++    int dith10 = p->ctlDither10;
++    int glut = p->ctlGLut;
++    int gout = p->outGamut;
++    int snap = p->ctlSnap;
++    int info = p->ctlInfo;
++    int srcpass = p->srcPass;
++    int gradepass = p->gradePass;
++    int trim = p->ctlTrim;
++    int chroma = p->taste.chromaOn;
++    float shadow = p->taste.shadow, punch = p->taste.punch;
++    float cneutral = p->taste.neutral, cfire = p->taste.fire;
++    float cknee = p->taste.knee, cskin = p->taste.skin;
++    float hidesat = p->hiDesat;
++    float gamut = p->gamutCap;
++    float nits = p->ctlNits;
++    float fv = 0.0f;
++    bool haveDv = false;
++    char line[64];
++    while (fgets(line, sizeof line, f)) {
++        int v;
++        if (sscanf(line, "grade %d", &v) == 1)
++            grade = v ? 1 : 0;
++        else if (sscanf(line, "dv %d", &v) == 1) {
++            dv = v;
++            haveDv = true;
++        }
++        // The post chain and the tone curve have to be switchable WHILE a file
++        // plays: the shell cannot reach this process, and a web row must change
++        // the picture, not just its own value.
++        else if (sscanf(line, "nls %d", &v) == 1)
++            nls = v ? 1 : 0;
++        else if (sscanf(line, "deband %d", &v) == 1)
++            deband = v ? 1 : 0;
++        else if (sscanf(line, "dither %d", &v) == 1)
++            dither = v ? 1 : 0;
++        else if (sscanf(line, "mc %d", &v) == 1)
++            mc = v ? 1 : 0;       // MPC-BE's cheap MC, fused into deband
++        else if (sscanf(line, "fullmc %d", &v) == 1)
++            fullmc = v ? 1 : 0;   // the full 9-tap micro-contrast pass
++        else if (sscanf(line, "tone %d", &v) == 1)
++            tone = v ? 1 : 0;
++        else if (sscanf(line, "auto %d", &v) == 1)
++            autoG = v ? 1 : 0;
++        else if (sscanf(line, "mmr %d", &v) == 1)
++            mmr = v;
++        // NOT "dither10": scanf's whitespace is optional, so "dither %d" would
++        // match it and set the DEBAND grain instead (measured: pipe[8] flipped).
++        else if (sscanf(line, "dith10 %d", &v) == 1)
++            dith10 = v ? 1 : 0;
++        // Windows taste stage: -5..+5 on the rail, normalised here.
++        else if (sscanf(line, "shadow %d", &v) == 1)
++            shadow = (float)v / 5.0f;
++        else if (sscanf(line, "punch %d", &v) == 1)
++            punch = (float)v / 5.0f;
++        else if (sscanf(line, "exp %d", &v) == 1)
++            trim = v;
++        else if (sscanf(line, "chroma %d", &v) == 1)
++            chroma = v ? 1 : 0;
++        else if (sscanf(line, "glut %d", &v) == 1)
++            glut = v;
++        else if (sscanf(line, "gout %d", &v) == 1)
++            gout = v;
++        else if (sscanf(line, "snap %d", &v) == 1)
++            snap = v;
++        else if (sscanf(line, "info %d", &v) == 1)
++            info = v;
++        else if (sscanf(line, "srcpass %d", &v) == 1)
++            srcpass = v ? 1 : 0;
++        else if (sscanf(line, "gradepass %d", &v) == 1)
++            gradepass = v ? 1 : 0;
++        else if (sscanf(line, "cneutral %f", &fv) == 1)
++            cneutral = fv;
++        else if (sscanf(line, "cfire %f", &fv) == 1)
++            cfire = fv;
++        else if (sscanf(line, "cknee %f", &fv) == 1)
++            cknee = fv;
++        else if (sscanf(line, "cskin %f", &fv) == 1)
++            cskin = fv;
++        else if (sscanf(line, "hidesat %f", &fv) == 1)
++            hidesat = fv;
++        else if (sscanf(line, "nits %f", &fv) == 1)
++            nits = fv;
++        else if (sscanf(line, "gamut %f", &fv) == 1)
++            gamut = fv;
++    }
++    fclose(f);
++
++    if (nls != p->post.nlsOn || deband != p->post.debandOn ||
++        dither != p->post.ditherOn || mc != p->post.debandMcOn ||
++        fullmc != p->post.mcOn) {
++        p->post.nlsOn = nls;
++        p->post.debandOn = deband;
++        p->post.ditherOn = dither;
++        p->post.debandMcOn = mc;
++        p->post.mcOn = fullmc;
++        zion_render_set_post(p->zr, &p->post);
++        p->proofPend = 1;
++        MP_INFO(vo, "zion: post nls=%d deband=%d dither=%d mc=%d fullmc=%d "
++                "(control file)\n", nls, deband, dither, mc, fullmc);
++    }
++
++    if (grade != p->ctlGrade) {
++        p->ctlGrade = grade;
++        p->gradeOn = grade ? 1.0f : 0.0f;
++        apply_params(vo);
++        p->proofPend = 1;
++        MP_INFO(vo, "zion: grade %s (control file)\n", grade ? "on" : "off");
++    }
++    if (haveDv && !p->dvEnv && dv != p->ctlDv) {
++        p->ctlDv = dv;
++        p->dvOn = dv;
++        p->proofPend = 1;
++        MP_INFO(vo, "zion: DV %s (control file)\n",
++                dv == 2 ? "mapping-only" : dv ? "on" : "off");
++    }
++    if (tone != p->toneOn) {
++        p->toneOn = tone;
++        // "Off" is the source passthrough, not merely a disabled curve: the
++        // decoded PQ/BT.2020 signal must reach the panel untouched, exactly as
++        // hdr.hdrPass does. set_tone_enabled() left the matrix/grade/encode
++        // running and produced a dim, wrong picture.
++        const int want = (p->srcPass || !p->toneOn) ? 1 : 0;
++        if (want != p->passApplied) {
++            p->passApplied = want;
++            zion_render_set_passthrough(p->zr, want);
++        }
++        p->proofPend = 1;
++        MP_INFO(vo, "zion: tone map %s (control file)%s\n", tone ? "on" : "off",
++                tone ? "" : " — raw source signal, as hdr.hdrPass");
++    }
++    if (dith10 >= 0 && dith10 != p->ctlDither10) {
++        p->ctlDither10 = dith10;
++        zion_render_set_dither10(p->zr, dith10);
++        p->proofPend = 1;
++        MP_INFO(vo, "zion: 10-bit dither %s (control file)\n",
++                dith10 ? "on (TPDF 1 LSB)" : "off");
++    }
++    if (mmr >= 0 && mmr != p->ctlMmr) {
++        p->ctlMmr = mmr;
++        zion_render_set_dv_lut(p->zr, mmr);
++        p->proofPend = 1;
++        MP_INFO(vo, "zion: DV MMR reshape %s (control file)\n",
++                mmr ? "3-D LUT" : "exact per-pixel");
++    }
++    // Chroma tuner + taste trims + exposure trim + hi-desat. All four are the
++    // user's own axis (ps_ml_chroma, ps_ml_taste, Gt7TrimGain) and all are
++    // live from the rail; a row that moves must move the picture.
++    if (chroma != p->taste.chromaOn || shadow != p->taste.shadow ||
++        punch != p->taste.punch || cneutral != p->taste.neutral ||
++        cfire != p->taste.fire || cknee != p->taste.knee ||
++        cskin != p->taste.skin || trim != p->ctlTrim ||
++        hidesat != p->hiDesat || gamut != p->gamutCap) {
++        p->taste.chromaOn = chroma;
++        p->taste.shadow = shadow;
++        p->taste.punch = punch;
++        p->taste.neutral = cneutral;
++        p->taste.fire = cfire;
++        p->taste.knee = cknee;
++        p->taste.skin = cskin;
++        p->ctlTrim = trim;
++        p->hiDesat = hidesat;
++        p->gamutCap = gamut;
++        // apply_params pushes BOTH the tone/grade dials and the taste stage.
++        apply_params(vo);
++        p->proofPend = 1;
++        MP_INFO(vo, "zion: taste chroma=%d neutral=%.2f fire=%.2f knee=%.2f "
++                "skin=%.2f shadow=%.2f punch=%.2f trim=%d hidesat=%.2f "
++                "gamut=%.3f (control file)\n",
++                chroma, (double)cneutral, (double)cfire, (double)cknee,
++                (double)cskin, (double)shadow, (double)punch, trim,
++                (double)hidesat, (double)gamut);
++    }
++    if (nits != p->ctlNits) {
++        p->ctlNits = nits;
++        apply_params(vo);
++        p->proofPend = 1;
++        MP_INFO(vo, "zion: SDR nits %.0f (control file)\n", (double)nits);
++    }
++    if (glut >= 0 && glut != p->ctlGLut) {
++        p->ctlGLut = glut;
++        zion_render_set_grade_lut(p->zr, glut);
++        p->proofPend = 1;
++        MP_INFO(vo, "zion: grade LUT %s (control file)\n",
++                glut ? "3-D baked chain" : "exact per-pixel");
++    }
++    if (gout != p->outGamut) {
++        p->outGamut = gout;
++        zion_render_set_output_gamut(p->zr, gout);
++        p->proofPend = 1;
++        MP_INFO(vo, "zion: output gamut %d (%s) (control file)\n", gout,
++                gout == 3 ? "follow source" : gout == 2 ? "DCI-P3 D65" :
++                gout == 1 ? "BT.2020" : "BT.709");
++    }
++    // Snapshot: a counter, not a flag, so the same request can be repeated.
++    // The write happens after this frame's draw (see draw_frame).
++    if (snap != p->ctlSnap) {
++        p->ctlSnap = snap;
++        if (snap > 0) p->snapNow = 1;
++    }
++    // INFO card: the shell rewrites the raw file before bumping the level, so
++    // a reload here always picks up the current card (quick or details).
++    if (info != p->ctlInfo) {
++        p->ctlInfo = info;
++        if (info > 0) load_info_raw(p);
++    }
++    if (srcpass != p->srcPass) {
++        p->srcPass = srcpass;
++        // Combined with "tone map off" — one effective passthrough state.
++        const int want = (p->srcPass || !p->toneOn) ? 1 : 0;
++        if (want != p->passApplied) {
++            p->passApplied = want;
++            zion_render_set_passthrough(p->zr, want);
++        }
++        p->proofPend = 1;
++        MP_INFO(vo, "zion: source passthrough %s (control file)\n",
++                srcpass ? "on (raw source signal)" : "off");
++    }
++    if (gradepass != p->gradePass) {
++        p->gradePass = gradepass;
++        zion_render_set_grade_bypass(p->zr, gradepass);
++        p->proofPend = 1;
++        MP_INFO(vo, "zion: grade bypass %s (control file)\n",
++                gradepass ? "on (tone curve only)" : "off");
++    }
++    if (autoG != p->autoOn) {
++        const int ok = zion_render_auto_grade(p->zr, autoG,
++                                              getenv("ZION_ML_DIR"));
++        p->autoOn = (ok && autoG) ? 1 : 0;
++        // Turning AUTO off returns the picture to the dials that
++        // apply_params() sets; without this the last model reading would
++        // silently stay in force.
++        if (!autoG) apply_params(vo);
++        p->proofPend = 1;
++        MP_INFO(vo, "zion: AUTO grade %s (control file)\n",
++                p->autoOn ? "on" : "off");
++    }
++}
++
++// Publish the geometry the shell needs to place subtitles, and whether the warp
++// is actually running.
++//
++// The shell owns mpv's IPC (sub-pos is a property) but the renderer lives in
++// this process, so this file is the only channel back. Three things cross:
++//
++//   picbot  the picture's bottom edge, with any caption in the bar excluded
++//   sub     the caption block, when it is sitting in a bar
++//   nls     the warp is running (requested AND bars armed)
++//
++// The BLOCK is retained for a few seconds after the caption leaves the screen:
++// a placement decision often has to happen between cues, and captions in a given
++// title do not move. The statistics frame id travels with it so the caller can
++// tell a fresh detection from a retained one and can require evidence from
++// AFTER its own last sub-pos write.
++static void publish_facts(struct vo *vo)
++{
++    struct priv *p = vo->priv;
++    const double now = mp_time_sec();
++    if (now < p->factsNext)
++        return;
++    p->factsNext = now + 0.2;
++
++    struct zion_status st;
++    zion_render_status(p->zr, &st);
++    if (st.subValid) {
++        p->subTop = st.subTop;
++        p->subBot = st.subBot;
++        p->subFrame = st.featureFrame;
++        p->subAt = now;
++    }
++    const bool retained = p->subBot > 0 && now - p->subAt < 6.0;
++    // The picture's bottom edge, from the TOP bar: active[1] is the frame's top
++    // bar (bottom-up UV), and the top end of the picture is what the bar
++    // detector measures most reliably — a caption can only ever sit in the
++    // BOTTOM bar, so it cannot move this number. The bars are assumed equal in
++    // height, which holds for every letterbox in this library (Romulus: measured
++    // 270 top / 276 bottom, i.e. six rows of error on a 2160-row frame).
++    //
++    // Deliberately NOT the detector's own picture edge: a dark scene has no lit
++    // content near the picture's bottom and that reading comes out hundreds of
++    // rows too high.
++    const int barTop = st.barsArmed ? (int)(st.active[1] * (float)st.srcH + 0.5f) : 0;
++    const int picBot = st.srcH > 0 ? st.srcH - barTop : 0;
++    // The warp only runs when the bar detector armed, so with NLS requested but
++    // no bars there is nothing to remove and a caption at the bottom is safe.
++    const int nls = (p->post.nlsOn && st.barsArmed) ? 1 : 0;
++    if (nls != p->factsNls) {
++        p->factsNls = nls;
++        MP_INFO(vo, "zion: facts: NLS %s (requested %d, bars %d, pic bottom "
++                "%d of %d)\n", nls ? "warping" : "not warping", p->post.nlsOn,
++                st.barsArmed, picBot, st.srcH);
++    }
++
++    char tmp[256];
++    snprintf(tmp, sizeof tmp, "%s.tmp", p->factsPath);
++    FILE *f = fopen(tmp, "w");
++    if (!f)
++        return;
++    fprintf(f, "zionfacts 1\n");
++    fprintf(f, "srch %d\n", st.srcH);
++    fprintf(f, "picbot %d\n", picBot);
++    fprintf(f, "sub %d %d %d %u\n", retained ? 1 : 0,
++            retained ? p->subTop : 0, retained ? p->subBot : 0,
++            retained ? p->subFrame : 0);
++    // Dolby Vision, as the thing that actually composes it sees it. mpv in this
++    // build has no video-params/dolby-vision-profile at all ("property not
++    // found"), so the shell's IPC read never fired and every DV title was
++    // labelled HDR10 off gamma=pq. The RPU is either paired onto the frame or
++    // it is not — that is the authoritative bit.
++    fprintf(f, "dovi %d %d %d\n", p->doviNow ? 1 : 0, p->dvEl ? 1 : 0,
++            p->dvNlq ? 1 : 0);
++    // This VO can composite the shell's Cairo INFO card from the raw file; the
++    // shell uses that instead of the ASS stopgap when it sees this line.
++    fprintf(f, "infoov 1\n");
++    fprintf(f, "nls %d\n", nls);
++    // What the renderer actually did this frame. The page showed zeros for all
++    // of this in player mode — the same class of lie as the DV label — because
++    // nothing published the renderer's own state. The status struct is one
++    // call away and already describes it.
++    fprintf(f, "armed %d\n", st.barsArmed);
++    fprintf(f, "active %.4f %.4f %.4f %.4f\n", st.active[0], st.active[1],
++            st.active[2], st.active[3]);
++    fprintf(f, "ratio %.4f %.4f\n", st.nlsRatio[0], st.nlsRatio[1]);
++    fprintf(f, "grade %.4f %.4f %.4f %.4f %d\n", st.grade[0], st.grade[1],
++            st.grade[2], st.grade[3], st.gradeOn);
++    // The PIPELINE, as flags: the page's Device panel shows this list so "what is
++    // running" is answered by the surface instead of by reading the source.
++    //   1 zero-copy  2 kms presenter  3 depth  4 tone map  5 auto ML
++    //   6 DV compose 7 NLS  8 deband  9 dither  10 micro-contrast
++    fprintf(f, "pipe %d %d %d %d %d %d %d %d %d %d\n",
++            p->zeroCopy ? 1 : 0, p->useKms ? 1 : 0, p->useKms ? 10 : 8,
++            p->toneOn ? 1 : 0, p->autoOn ? 1 : 0, p->dvOn ? 1 : 0,
++            (p->post.nlsOn && st.barsArmed) ? 1 : 0, p->post.debandOn ? 1 : 0,
++            p->post.ditherOn ? 1 : 0,
++            (p->post.debandMcOn || p->post.mcOn) ? 1 : 0);
++    // The same flags as individual keys, so a row can mirror the RUNNING state
++    // (including the cheap MC, which pipe[9] folds in) without parsing pipe[].
++    fprintf(f, "tone %d\ndeband %d\ndither %d\nmc %d\nfullmc %d\nauto %d\n",
++            p->toneOn, p->post.debandOn, p->post.ditherOn,
++            p->post.debandMcOn || p->post.mcOn, p->post.mcOn, p->autoOn);
++    fprintf(f, "mmrlut %d\n", st.dvLutN);
++    fprintf(f, "dither10 %d\n", st.dither10);
++    fprintf(f, "glut %d\n", st.gradeLutN);
++    fprintf(f, "chroma %d\n", st.chromaOn);
++    fprintf(f, "shadow %.3f\n", (double)st.tasteShadow);
++    fprintf(f, "punch %.3f\n", (double)st.tastePunch);
++    // The gamut target the chain is actually using (1.0 = no mapping).
++    fprintf(f, "gamut %.3f\n", (double)p->gamutCap);
++    fprintf(f, "gout %d\n", st.outputGamut);
++    // The renderer's OWN GPU time for a frame (glFinish-measured, last 120-frame
++    // average). The devfreq percentage is a busy-time average over wall time and
++    // cannot answer "does a frame fit the budget"; this can. Only meaningful with
++    // ZION_GTIME=1; 0 means not timed.
++    fprintf(f, "gpums %.2f\n", st.gpuMs);
++    // The work window (after the flip reap, through glFinish). This is the
++    // number that changes when a live stage is toggled; gpums includes the
++    // display cadence and sits at ~41 ms whatever the pipeline is doing.
++    fprintf(f, "gpuwork %.2f\n", st.gpuWorkMs);
++    fclose(f);
++    rename(tmp, p->factsPath);
++}
++
++static int reconfig(struct vo *vo, struct mp_image_params *params)
++{
++    struct priv *p = vo->priv;
++
++    p->srcW = params->w;
++    p->srcH = params->h;
++    // With the presenter active the panel is the library's mode, not mpv's.
++    p->outW = p->useKms ? p->kmsW
++                        : (vo->dwidth > 0 ? vo->dwidth : params->w);
++    p->outH = p->useKms ? p->kmsH
++                        : (vo->dheight > 0 ? vo->dheight : params->h);
++
++    if (!zion_render_setup(p->zr, p->srcW, p->srcH))
++        return -1;
++
++    apply_params(vo);
++    zion_render_set_post(p->zr, &p->post);
++    // Say what is ACTUALLY on, now that the tone map and post chain are
++    // configured (in preinit the tone map is not set up yet, which made this
++    // line report tone=off). One line, so "what is this run doing" is answered
++    // by the log instead of by reading the source.
++    MP_INFO(vo, "zion: ACTIVE zero-copy=%d presenter=%s(%d-bit) tone=%s "
++            "autoML=%d dv=%d nls=%d deband=%d dither=%d mc=%d debandMC=%d "
++            "subtitles=%s\n",
++            p->zeroCopy ? 1 : 0, p->useKms ? "kms" : "swapchain",
++            p->useKms ? 10 : 8, p->haveTone ? "on" : "off",
++            p->autoOn ? 1 : 0, p->dvOn, p->post.nlsOn ? 1 : 0,
++            p->post.debandOn ? 1 : 0, p->post.ditherOn ? 1 : 0,
++            p->post.mcOn ? 1 : 0, p->post.debandMcOn ? 1 : 0, "vo-overlay");
++    return 0;
++}
++
++static bool draw_frame(struct vo *vo, struct vo_frame *frame)
++{
++    struct priv *p = vo->priv;
++    struct ra_swapchain *sw = p->useKms ? NULL : p->ctx->swapchain;
++
++    poll_ctl(vo);
++    publish_facts(vo);
++
++    // In presenter mode there is no swapchain frame: the library has already
++    // bound its own scanout buffer and will flip it. fbo stays zeroed.
++    struct ra_fbo fbo;
++    memset(&fbo, 0, sizeof fbo);
++    if (!p->useKms && !sw->fns->start_frame(sw, &fbo))
++        return VO_FALSE;
++
++    struct mp_image *mpi = frame->current;
++    // vo->dwidth is the video size for a window-less VO; the DRM state knows
++    // the actual scanout framebuffer.
++    if (p->useKms) {
++        p->outW = p->kmsW;
++        p->outH = p->kmsH;
++    } else if (vo->drm && vo->drm->fb && vo->drm->fb->width > 0) {
++        p->outW = vo->drm->fb->width;
++        p->outH = vo->drm->fb->height;
++    } else if (fbo.tex && fbo.tex->params.w > 0) {
++        p->outW = fbo.tex->params.w;
++        p->outH = fbo.tex->params.h;
++    }
++    // The source flip the presenter path needs is the one the test confirmed
++    // upright (0); the swapchain path derives it from the surface orientation.
++    const int flipArg = p->useKms ? 0 : (fbo.flip ? 0 : 1);
++
++    // Subtitles go in as overlays, so they survive zero-copy: nothing writes to
++    // the video frame. Must run before the frame call, which draws them.
++    if (p->zr) {
++        const double vpts =
++            (mpi && mpi->pts > -1e100) ? mpi->pts : 0.0;
++        collect_osd(vo, vpts);
++    }
++    static int dbg = 0;
++    if (mpi && dbg < 3) {
++        dbg++;
++        MP_ERR(vo, "zion: fmt=%s %dx%d strides=%d/%d planes=%p/%p "
++               "first=%02x%02x %02x%02x\n",
++               mp_imgfmt_to_name(mpi->imgfmt), mpi->w, mpi->h,
++               mpi->stride[0], mpi->stride[1],
++               (void *)mpi->planes[0], (void *)mpi->planes[1],
++               mpi->planes[0] ? mpi->planes[0][0] : 0,
++               mpi->planes[0] ? mpi->planes[0][1] : 0,
++               mpi->planes[0] ? mpi->planes[0][2] : 0,
++               mpi->planes[0] ? mpi->planes[0][3] : 0);
++    }
++    if (mpi && mpi->planes[0]) {
++        // Dolby Vision: the RPU mapping rides on the frame, and mpv has
++        // already paired the enhancement layer onto it.
++        struct mp_image *el = mpi->enhancement_layer;
++        struct zion_dv_meta dv;
++        const struct pl_dovi_metadata *md = NULL;
++        if (p->dvOn && mpi->dovi && mpi->dovi->size >= sizeof(*md))
++            md = (const struct pl_dovi_metadata *)mpi->dovi->data;
++        if (md) {
++            int bits = mpi->params.repr.bits.color_depth;
++            int useEl = el && el_has_planes(el) && p->dvOn != 2;
++            fill_dv(&dv, md, useEl, bits > 0 ? bits : 10);
++            if (dv_degenerate(&dv)) {
++                static int once = 0;
++                if (!once++) MP_WARN(vo, "zion: degenerate DV mapping, base "
++                                     "layer for this frame\n");
++                md = NULL;
++            }
++        }
++        zion_render_set_dv(p->zr, md ? &dv : NULL);
++        // A source with no RPU and an SDR transfer function must NOT be run
++        // through the PQ tone map: mpv states the file's transfer in the frame
++        // params, and this is the one place it can reach the renderer. HLG and
++        // PQ sources (and any DV frame, whose RPU carries its own mapping) keep
++        // the HDR path.
++        {
++            const int sdr = !md &&
++                            !pl_color_transfer_is_hdr(mpi->params.color.transfer);
++            if (sdr != p->srcSdr) {
++                p->srcSdr = sdr;
++                zion_render_set_source_sdr(p->zr, sdr);
++                if (sdr) MP_INFO(vo, "zion: SDR source — tone map bypassed\n");
++            }
++        }
++        // Published to the shell as the signal label (see publish_facts). Set
++        // after the degenerate-mapping check, so the label describes a mapping
++        // we are actually composing rather than one we fell back from.
++        //
++        // The three bits the label is built from: an RPU is present, the
++        // enhancement layer is bound AND being composed, and that layer carries
++        // a residual (the RPU says nlq_active). EL + residual is a FULL
++        // enhancement layer — profile 7 FEL, which is what a dual-layer UHD
++        // disc with an NLQ carries; EL without a residual is the minimal layer.
++        p->doviNow = md != NULL;
++        p->dvEl = (md && el && el_has_planes(el) && p->dvOn == 1) ? 1 : 0;
++        p->dvNlq = (p->dvEl && md->nlq_active) ? 1 : 0;
++        static int frameN = 0;
++        static int dbgDv = -1;
++        if (dbgDv < 0)
++            dbgDv = getenv("ZION_DVDBG") != NULL;
++        if (dbgDv) {
++            frameN++;
++            if (frameN <= 400)
++                MP_ERR(vo, "zionf %d: dv=%d nlq=%d el=%d/%d fmt=%s pts=%.3f "
++                       "M=%.4f,%.4f,%.4f off=%.4f piv=%d/%.4f,%.4f "
++                       "poly=%.3f,%.3f,%.3f\n", frameN, md != NULL,
++                       md ? md->nlq_active : -1, el != NULL,
++                       el_has_planes(el) ? 1 : 0,
++                       el ? mp_imgfmt_to_name(el->imgfmt) : "-",
++                       mpi->pts,
++                       md ? md->nonlinear.m[0][0] : 0.0f,
++                       md ? md->nonlinear.m[0][1] : 0.0f,
++                       md ? md->nonlinear.m[0][2] : 0.0f,
++                       md ? md->nonlinear_offset[0] : 0.0f,
++                       md ? md->comp[0].num_pivots : -1,
++                       md ? md->comp[0].pivots[0] : 0.0f,
++                       md ? md->comp[0].pivots[1] : 0.0f,
++                       md ? md->comp[0].poly_coeffs[0][0] : 0.0f,
++                       md ? md->comp[0].poly_coeffs[0][1] : 0.0f,
++                       md ? md->comp[0].poly_coeffs[0][2] : 0.0f);
++            if (frameN <= 20 || frameN % 48 == 0) {
++                // The code-space dump reads the plane bytes, which only exist
++                // on the P010 path: a DRMPRIME frame's planes[0] is an
++                // AVDRMFrameDescriptor, so dereferencing it crashes. Say
++                // "n/a" there rather than walking a non-existent buffer.
++                unsigned bl = 0, ely = 0, elc = 0;
++                const int p010 = mpi->imgfmt == IMGFMT_P010 && mpi->planes[0];
++                if (p010)
++                    bl = ((const unsigned short *)(mpi->planes[0] +
++                         (size_t)mpi->stride[0] * (mpi->h / 2)))[mpi->w / 2] >> 6;
++                if (el && el->planes[0] && el->imgfmt == IMGFMT_P010) {
++                    ely = ((const unsigned short *)(el->planes[0] +
++                          (size_t)el->stride[0] * (el->h / 2)))[el->w / 2] >> 6;
++                    elc = ((const unsigned short *)(el->planes[1] +
++                          (size_t)el->stride[1] * (el->h / 4)))[el->w / 4] >> 6;
++                }
++                MP_ERR(vo, "zionx: BL=%u ELy=%u ELc=%u nlqoff=%.1f/%.1f/%.1f "
++                       "slope=%.4f thr=%.1f max=%.4f mmr[c1]:const=%.4f "
++                       "order=%d lin=%.4f,%.4f,%.4f\n",
++                       p010 ? bl : 9999u,
++                       (el && el->planes[0] && el->imgfmt == IMGFMT_P010) ? ely : 9999u,
++                       (el && el->planes[0] && el->imgfmt == IMGFMT_P010) ? elc : 9999u,
++                       md ? md->nlq[0].offset : 0.0f,
++                       md ? md->nlq[1].offset : 0.0f,
++                       md ? md->nlq[2].offset : 0.0f,
++                       md ? md->nlq[0].deadzone_slope : 0.0f,
++                       md ? md->nlq[0].deadzone_threshold : 0.0f,
++                       md ? md->nlq[0].hdr_in_max : 0.0f,
++                       md ? md->comp[1].mmr_constant[0] : 0.0f,
++                       md ? md->comp[1].mmr_order[0] : -1,
++                       md ? md->comp[1].mmr_coeffs[0][0][0] : 0.0f,
++                       md ? md->comp[1].mmr_coeffs[0][0][1] : 0.0f,
++                       md ? md->comp[1].mmr_coeffs[0][0][2] : 0.0f);
++            }
++        }
++        static int dvdbg = 0;
++        if (dvdbg < 3 && (md || el)) {
++            dvdbg++;
++            MP_ERR(vo, "zion: dovi=%d nlq=%d piv=%d/%d/%d method=%d/%d EL %s "
++                   "%dx%d (BL %dx%d)\n", md != NULL,
++                   md ? md->nlq_active : -1,
++                   md ? md->comp[0].num_pivots : -1,
++                   md ? md->comp[1].num_pivots : -1,
++                   md ? md->comp[2].num_pivots : -1,
++                   md ? md->comp[0].method[0] : -1,
++                   md ? md->comp[0].method[1] : -1,
++                   el ? mp_imgfmt_to_name(el->imgfmt) : "none",
++                   el ? el->w : 0, el ? el->h : 0, mpi->w, mpi->h);
++        }
++        const void *elY = NULL, *elUV = NULL;
++        int elYs = 0, elUVs = 0, elW = 0, elH = 0;
++        // The EL is only read by the full compose; with DV off (or
++        // mapping-only) skip 6 MB/frame of uploads.
++        if (el && el->planes[0] && el->planes[1] && p->dvOn == 1) {
++            elY = el->planes[0]; elYs = el->stride[0];
++            elUV = el->planes[1]; elUVs = el->stride[1];
++            elW = el->w; elH = el->h;
++            // Reference numbers for the dmabuf EL: the system-memory planes are
++            // plain 10-bit P010, so the whole plane can be counted here and
++            // compared with what the zero-copy import/unpack produces.
++            if (getenv("ZION_ELREAD")) {
++                static int onc = 0;
++                if (onc < 2) {
++                    onc++;
++                    unsigned ylo = 1023, yhi = 0, ulo = 1023, uhi = 0;
++                    unsigned vlo = 1023, vhi = 0;
++                    double ys = 0, us = 0, vs = 0;
++                    int ny = 0, nc = 0;
++                    for (int y = 0; y < elH; y += 16) {
++                        const unsigned short *row =
++                            (const unsigned short *)(elY + (size_t)y * elYs);
++                        for (int x = 0; x < elW; x += 16) {
++                            unsigned c = row[x] >> 6;
++                            ys += c; ny++;
++                            if (c < ylo) ylo = c;
++                            if (c > yhi) yhi = c;
++                        }
++                    }
++                    for (int y = 0; y < elH / 2; y += 8) {
++                        const unsigned short *row =
++                            (const unsigned short *)(elUV + (size_t)y * elUVs);
++                        for (int x = 0; x < elW; x += 16) {
++                            unsigned u = row[x] >> 6, v = row[x + 1] >> 6;
++                            us += u; vs += v; nc++;
++                            if (u < ulo) ulo = u;
++                            if (u > uhi) uhi = u;
++                            if (v < vlo) vlo = v;
++                            if (v > vhi) vhi = v;
++                        }
++                    }
++                    MP_ERR(vo, "zion: EL sys Y mean=%.1f [%u..%u]  U mean=%.1f "
++                           "[%u..%u]  V mean=%.1f [%u..%u]  (%dx%d)\n",
++                           ys / ny, ylo, yhi, us / nc, ulo, uhi, vs / nc,
++                           vlo, vhi, elW, elH);
++                }
++            }
++        }
++        // Aspect-correct placement inside the framebuffer.
++        int dw = mpi->w, dh = mpi->h;
++        mp_image_params_get_dsize(&mpi->params, &dw, &dh);
++        if (dw <= 0 || dh <= 0) { dw = mpi->w; dh = mpi->h; }
++        const double ar = (double)dw / (double)dh;
++        int vpW, vpH;
++        if (p->outW / (double)p->outH > ar) {
++            vpH = p->outH;
++            vpW = (int)(vpH * ar + 0.5);
++        } else {
++            vpW = p->outW;
++            vpH = (int)(vpW / ar + 0.5);
++        }
++        const int vpX = (p->outW - vpW) / 2;
++        const int vpY = (p->outH - vpH) / 2;
++        static int fdbg = 0;
++        if (fdbg < 3) {
++            fdbg++;
++            MP_ERR(vo, "zion: vo=%dx%d params=%dx%d tex=%dx%d flip=%d\n",
++                   vo->dwidth, vo->dheight,
++                   vo->params ? vo->params->w : -1,
++                   vo->params ? vo->params->h : -1,
++                   fbo.tex ? fbo.tex->params.w : -1,
++                   fbo.tex ? fbo.tex->params.h : -1, fbo.flip);
++            MP_ERR(vo, "zion: fb=%dx%d dsize=%dx%d vp=%d,%d %dx%d\n",
++                   p->outW, p->outH, dw, dh, vpX, vpY, vpW, vpH);
++        }
++        // The DRM/EGL surface is top-down: fbo.flip=1 means our source is
++        // already oriented for it, so do not flip again in the shader.
++        // Animated grain: the deband shader seeds from uClock, which the VP path
++// advances per frame. Milliseconds, matching that path.
++        if (p->post.ditherOn || p->post.debandOn) {
++            p->post.clock = (float)(mp_time_sec() * 1000.0);
++            zion_render_set_post(p->zr, &p->post);
++        }
++        if (mpi->imgfmt == IMGFMT_DRMPRIME) {
++            // Zero-copy: the base layer never leaves the GPU. The EL (if any)
++            // still comes out of mpv in system memory and is uploaded.
++            const struct AVDRMFrameDescriptor *d =
++                (const struct AVDRMFrameDescriptor *)mpi->planes[0];
++            const struct AVDRMLayerDescriptor *L = &d->layers[0];
++            int fd = d->objects[L->planes[0].object_index].fd;
++            int pitch = (int)L->planes[0].pitch;
++            int yOff = (int)L->planes[0].offset;
++            int cOff = (int)L->planes[1].offset;
++            // The EL is only composed by the full DV mode; importing and
++            // unpacking it costs ~5 MB/frame at 1080p, so skip it otherwise.
++            if (el && el->imgfmt == IMGFMT_DRMPRIME && p->dvOn == 1 &&
++                el_has_planes(el)) {
++                const struct AVDRMFrameDescriptor *ed =
++                    (const struct AVDRMFrameDescriptor *)el->planes[0];
++                const struct AVDRMLayerDescriptor *elL = &ed->layers[0];
++                zion_render_upload_el_dmabuf(p->zr,
++                    ed->objects[elL->planes[0].object_index].fd,
++                    (int)elL->planes[0].pitch,
++                    (int)elL->planes[0].offset,
++                    (int)elL->planes[1].offset, el->w, el->h);
++            } else if (elY && elUV) {
++                zion_render_upload_el(p->zr, elY, elYs, elUV, elUVs, elW, elH);
++            }
++            zion_render_frame_dmabuf(p->zr, fd, pitch, yOff, cOff,
++                                     mpi->w, mpi->h, p->outW, p->outH,
++                                     vpX, vpY, vpW, vpH, flipArg);
++        } else {
++            zion_render_frame(p->zr, mpi->planes[0], mpi->stride[0],
++                              mpi->planes[1], mpi->stride[1],
++                              elY, elYs, elUV, elUVs, elW, elH,
++                              mpi->w, mpi->h, p->outW, p->outH,
++                              vpX, vpY, vpW, vpH, flipArg);
++        }
++        if (p->snapPath) {
++            p->lastPts = mpi->pts;
++            zion_render_snapshot_latch(p->zr, p->outW, p->outH);
++        }
++        // On-demand PNG: latch the frame that was just drawn (after every
++        // stage, dither included), then write it. The setter is a counter in
++        // the control file; a paused player is woken by the shell with a
++        // same-position exact seek, so draw_frame runs and this is reached.
++        if (p->snapNow) {
++            p->snapNow = 0;
++            if (zion_render_snapshot_latch(p->zr, p->outW, p->outH)) {
++                if (zion_render_snapshot_write_png(p->zr, p->snapPng))
++                    MP_INFO(vo, "zion: snapshot %dx%d -> %s\n", p->outW,
++                            p->outH, p->snapPng);
++            } else {
++                MP_ERR(vo, "zion: snapshot latch failed\n");
++            }
++        }
++        // Scene statistics dump: bars are in the 256x144 feature grid, so
++        // top/bottom x (2160/144) gives the source rows.
++        {
++            static int flog = -1;
++            if (flog < 0) flog = getenv("ZION_FEATLOG") != NULL;
++            if (flog) {
++                float feat[88];
++                int bt = 0, bb = 0, bl = 0, br = 0, blank = 0;
++                unsigned fr = zion_render_get_features(p->zr, feat, 88, &bt,
++                                                       &bb, &bl, &br, &blank);
++                static unsigned last = 0;
++                if (fr && fr != last) {
++                    last = fr;
++                    MP_ERR(vo, "zionfeat f=%u pts=%.3f l1=%.4f avg=%.4f "
++                           "p995=%.4f act=%.3f bars t=%d b=%d l=%d r=%d "
++                           "blank=%d\n", fr, mpi->pts, feat[0], feat[1],
++                           feat[2], feat[3], bt, bb, bl, br, blank);
++                }
++            }
++        }
++        // A mode changed: say which frame was drawn with it and fingerprint the
++        // pixels. Same frame + different hash = the toggle reached the GPU.
++        if (p->proofPend) {
++            p->proofPend = 0;
++            MP_INFO(vo, "zion: drew pts=%.3f with grade=%s dv=%d, centre hash "
++                    "%08x\n", mpi->pts, p->gradeOn > 0.5f ? "on" : "off",
++                    p->dvOn, zion_render_center_hash(p->zr, p->outW, p->outH));
++        }
++    }
++
++    if (!p->useKms && !sw->fns->submit_frame(sw, frame)) {
++        MP_ERR(vo, "Failed presenting frame!\n");
++        return VO_FALSE;
++    }
++    return VO_TRUE;
++}
++
++static void flip_page(struct vo *vo)
++{
++    struct priv *p = vo->priv;
++    if (p->useKms)
++        return;             // the library flipped inside zion_render_frame
++    struct ra_swapchain *sw = p->ctx->swapchain;
++    sw->fns->swap_buffers(sw);
++}
++
++static int control(struct vo *vo, uint32_t request, void *data)
++{
++    return VO_NOTIMPL;
++}
++
++static void uninit(struct vo *vo)
++{
++    struct priv *p = vo->priv;
++    if (p->ctlThreadStarted) {
++        p->ctlThreadRun = 0;
++        pthread_join(p->ctlThread, NULL);
++        p->ctlThreadStarted = 0;
++    }
++    if (p->snapPath && p->zr) {
++        MP_ERR(vo, "zion: snapshot pts=%.3f\n", p->lastPts);
++        zion_render_snapshot_write(p->zr, p->snapPath);
++    }
++    if (p->useKms) {
++        // Presenter teardown needs the context live; the buffers, blobs and the
++        // EGLImage imports all belong to it.
++        if (p->zr) zion_render_present_shutdown(p->zr);
++    }
++    zion_render_free(p->zr);
++    p->zr = NULL;
++    if (p->ctx)
++        ra_ctx_destroy(&p->ctx);
++    if (p->useKms) {
++        if (p->edpy != EGL_NO_DISPLAY) {
++            eglMakeCurrent(p->edpy, EGL_NO_SURFACE, EGL_NO_SURFACE,
++                           EGL_NO_CONTEXT);
++            if (p->ectx != EGL_NO_CONTEXT) eglDestroyContext(p->edpy, p->ectx);
++            if (p->esurf != EGL_NO_SURFACE) eglDestroySurface(p->edpy, p->esurf);
++            eglTerminate(p->edpy);
++        }
++        if (p->gbm) gbm_device_destroy(p->gbm);
++        if (p->cardFd >= 0) {
++            drmDropMaster(p->cardFd);
++            close(p->cardFd);
++        }
++    }
++}
++
++const struct vo_driver video_out_zion = {
++    .name = "zion",
++    .description = "Zion fused renderer",
++    .preinit = preinit,
++    .query_format = query_format,
++    .reconfig = reconfig,
++    .control = control,
++    .draw_frame = draw_frame,
++    .flip_page = flip_page,
++    .uninit = uninit,
++    .priv_size = sizeof(struct priv),
++};
+\ No newline at end of file

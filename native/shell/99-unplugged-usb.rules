@@ -1,0 +1,14 @@
+# Mount any USB media volume when it is plugged in, unmount it when it leaves.
+#
+# The whole flow is a systemd unit per device, not a RUN+= mount inside udev:
+# udev's RUN is time-limited and mounting a large NTFS volume can take seconds,
+# so the rule only ASKS for a unit and systemd does the work.
+#
+# sd*[0-9] = a partition on a SCSI/USB disk. The mount script decides whether it
+# carries a filesystem the product cares about (and skips swap/LVM/raw disks).
+ACTION=="add", SUBSYSTEM=="block", KERNEL=="sd*[0-9]", \
+    TAG+="systemd", ENV{SYSTEMD_WANTS}+="unplugged-usb-mount@%k.service"
+# Unmount BEFORE the device node disappears: a remove rule runs while the kernel
+# still knows the mount, which is what makes a clean unmount possible.
+ACTION=="remove", SUBSYSTEM=="block", KERNEL=="sd*[0-9]", \
+    RUN+="/usr/local/sbin/unplugged-usb-umount /dev/%k"

@@ -1,0 +1,289 @@
+diff --git a/libavcodec/rkmppdec.c b/libavcodec/rkmppdec.c
+index bec4fb8d46..df7ff6e12a 100644
+--- a/libavcodec/rkmppdec.c
++++ b/libavcodec/rkmppdec.c
+@@ -142,10 +142,198 @@ static void read_soc_name(AVCodecContext *avctx, char *name, int size)
+     }
+ }
+ 
++/* --- Dolby Vision RPU support -------------------------------------------
++ *
++ * The hardware decoder ignores the RPU NAL units that carry Dolby Vision
++ * dynamic metadata, so consumers never see the DV configuration. Parse the
++ * RPUs out of the (Annex-B) packets in decode order and attach the resulting
++ * AVDOVIMetadata to the frame produced for that packet. MPP returns frames
++ * asynchronously and in display order, so pending entries are matched by PTS.
++ */
++
++static void rkmpp_dovi_pending_free(RKMPPDecContext *r)
++{
++    for (int i = 0; i < r->nb_dovi_pending; i++) {
++        av_buffer_unref(&r->dovi_pending[i].meta);
++        av_buffer_unref(&r->dovi_pending[i].rpu);
++    }
++    av_freep(&r->dovi_pending);
++    r->nb_dovi_pending = 0;
++    r->dovi_pending_cap = 0;
++}
++
++static void rkmpp_dovi_pending_add(RKMPPDecContext *r, int64_t pts,
++                                   AVBufferRef *meta, AVBufferRef *rpu)
++{
++    if (!meta && !rpu) {
++        av_buffer_unref(&meta);
++        av_buffer_unref(&rpu);
++        return;
++    }
++
++    if (r->nb_dovi_pending >= r->dovi_pending_cap) {
++        int cap = r->dovi_pending_cap ? r->dovi_pending_cap * 2 : 16;
++        void *p = av_realloc_array(r->dovi_pending, cap, sizeof(*r->dovi_pending));
++        if (!p) {
++            av_buffer_unref(&meta);
++            av_buffer_unref(&rpu);
++            return;
++        }
++        r->dovi_pending = p;
++        r->dovi_pending_cap = cap;
++    }
++
++    r->dovi_pending[r->nb_dovi_pending].pts  = pts;
++    r->dovi_pending[r->nb_dovi_pending].meta = meta;
++    r->dovi_pending[r->nb_dovi_pending].rpu  = rpu;
++    r->nb_dovi_pending++;
++}
++
++static void rkmpp_dovi_parse_rpu(AVCodecContext *avctx, const uint8_t *src,
++                                 int src_len, int64_t pts)
++{
++    RKMPPDecContext *r = avctx->priv_data;
++    AVBufferRef *meta = NULL, *rpu = NULL;
++    uint8_t *rbsp;
++    int len = 0, zeros = 0;
++
++    rbsp = av_malloc(src_len ? src_len : 1);
++    if (!rbsp)
++        return;
++
++    /* RBSP unescape: drop emulation prevention bytes. */
++    for (int i = 0; i < src_len; i++) {
++        uint8_t b = src[i];
++
++        if (zeros >= 2 && b == 3) {
++            zeros = 0;
++            continue;
++        }
++        rbsp[len++] = b;
++        zeros = b ? 0 : zeros + 1;
++    }
++    if (!len) {
++        av_free(rbsp);
++        return;
++    }
++
++    rpu = av_buffer_alloc(len);
++    if (!rpu) {
++        av_free(rbsp);
++        return;
++    }
++    memcpy(rpu->data, rbsp, len);
++
++    if (ff_dovi_rpu_parse(&r->dovi_ctx, rbsp, len, avctx->err_recognition) >= 0) {
++        AVDOVIMetadata *md = NULL;
++        int size = ff_dovi_get_metadata(&r->dovi_ctx, &md);
++
++        if (size > 0)
++            meta = av_buffer_create((uint8_t *)md, size, NULL, NULL, 0);
++        else if (md)
++            av_free(md);
++    } else {
++        av_log(avctx, AV_LOG_WARNING, "Error parsing DOVI RPU NAL unit.\n");
++    }
++
++    av_free(rbsp);
++    rkmpp_dovi_pending_add(r, pts, meta, rpu);
++}
++
++static void rkmpp_dovi_scan_packet(AVCodecContext *avctx, const AVPacket *pkt,
++                                   int64_t pts)
++{
++    const uint8_t *data = pkt->data;
++    const int size = pkt->size;
++
++    for (int i = 0; i + 3 < size; ) {
++        if (data[i] != 0 || data[i + 1] != 0 || data[i + 2] != 1) {
++            i++;
++            continue;
++        }
++
++        const int nal_start = i + 3;
++        int j = nal_start;
++        while (j + 3 < size &&
++               !(data[j] == 0 && data[j + 1] == 0 && data[j + 2] == 1))
++            j++;
++        int nal_end = (j + 3 < size) ? j : size;
++
++        /* Strip trailing zero padding ahead of the next start code. */
++        while (nal_end > nal_start + 2 && data[nal_end - 1] == 0)
++            nal_end--;
++
++        if (nal_end - nal_start > 2 &&
++            ((data[nal_start] >> 1) & 0x3f) == 62) { /* DOVI RPU */
++            rkmpp_dovi_parse_rpu(avctx, data + nal_start + 2,
++                                 nal_end - nal_start - 2, pts);
++            break;
++        }
++
++        i = (j + 3 < size) ? j : size;
++    }
++}
++
++static void rkmpp_dovi_attach(AVCodecContext *avctx, AVFrame *frame)
++{
++    RKMPPDecContext *r = avctx->priv_data;
++    RKMPPDoViPending entry = { 0 };
++    AVBufferRef *ref;
++    int found = -1;
++
++    /*
++     * Packets arrive in decode order while MPP hands frames back in display
++     * order, so the queue is not sorted by PTS.  Search the whole queue
++     * instead of assuming the oldest entry is at the head.
++     */
++    for (int i = 0; i < r->nb_dovi_pending; i++) {
++        if (r->dovi_pending[i].pts == frame->pts) {
++            found = i;
++            break;
++        }
++    }
++
++    if (found >= 0) {
++        entry = r->dovi_pending[found];
++        r->nb_dovi_pending--;
++        memmove(&r->dovi_pending[found], &r->dovi_pending[found + 1],
++                (r->nb_dovi_pending - found) * sizeof(*r->dovi_pending));
++    } else {
++        av_log(avctx, AV_LOG_VERBOSE, "DOVI: no RPU for frame pts %"PRId64"\n",
++               frame->pts);
++    }
++
++    /* Drop entries the frame queue has already moved past. */
++    for (int i = 0; i < r->nb_dovi_pending; ) {
++        if (r->dovi_pending[i].pts < frame->pts) {
++            av_buffer_unref(&r->dovi_pending[i].meta);
++            av_buffer_unref(&r->dovi_pending[i].rpu);
++            r->nb_dovi_pending--;
++            memmove(&r->dovi_pending[i], &r->dovi_pending[i + 1],
++                    (r->nb_dovi_pending - i) * sizeof(*r->dovi_pending));
++        } else {
++            i++;
++        }
++    }
++
++    ref = entry.rpu;
++    if (ref && !av_frame_new_side_data_from_buf(frame, AV_FRAME_DATA_DOVI_RPU_BUFFER,
++                                                ref))
++        av_buffer_unref(&ref);
++
++    ref = entry.meta;
++    if (ref && !av_frame_new_side_data_from_buf(frame, AV_FRAME_DATA_DOVI_METADATA,
++                                                ref))
++        av_buffer_unref(&ref);
++}
++
+ static av_cold int rkmpp_decode_close(AVCodecContext *avctx)
+ {
+     RKMPPDecContext *r = avctx->priv_data;
+ 
++    ff_dovi_ctx_unref(&r->dovi_ctx);
++    rkmpp_dovi_pending_free(r);
++
+     r->last_pts = AV_NOPTS_VALUE;
+     r->eof = 0;
+     r->draining = 0;
+@@ -191,6 +379,14 @@ static av_cold int rkmpp_decode_init(AVCodecContext *avctx)
+     if (opts_env && av_set_options_string(r, opts_env, "=", " ") <= 0)
+         av_log(avctx, AV_LOG_WARNING, "Unable to set decoder options from env\n");
+ 
++    r->dovi_ctx.logctx = avctx;
++    if (avctx->codec_id == AV_CODEC_ID_HEVC) {
++        const AVPacketSideData *sd =
++            ff_get_coded_side_data(avctx, AV_PKT_DATA_DOVI_CONF);
++        if (sd && sd->size >= sizeof(r->dovi_ctx.cfg))
++            r->dovi_ctx.cfg = *(AVDOVIDecoderConfigurationRecord *)sd->data;
++    }
++
+     switch (avctx->pix_fmt) {
+     case AV_PIX_FMT_YUV420P:
+     case AV_PIX_FMT_YUVJ420P:
+@@ -679,6 +875,9 @@ static int rkmpp_export_frame(AVCodecContext *avctx, AVFrame *frame, MppFrame mp
+     frame->height = avctx->height;
+     frame->pts    = MPP_PTS_TO_PTS(mpp_frame_get_pts(mpp_frame), avctx->pkt_timebase);
+ 
++    if (avctx->codec_id == AV_CODEC_ID_HEVC)
++        rkmpp_dovi_attach(avctx, frame);
++
+     mpp_frame_mode = mpp_frame_get_mode(mpp_frame);
+     if ((mpp_frame_mode & MPP_FRAME_FLAG_FIELD_ORDER_MASK) == MPP_FRAME_FLAG_DEINTERLACED)
+         frame->flags |= AV_FRAME_FLAG_INTERLACED;
+@@ -1148,6 +1347,16 @@ static int rkmpp_send_packet(AVCodecContext *avctx, AVPacket *pkt)
+     /* update the last pts */
+     r->last_pts = pkt->pts == AV_NOPTS_VALUE ? last_pts : pkt->pts;
+ 
++    if (avctx->codec_id == AV_CODEC_ID_HEVC) {
++        size_t sd_size = 0;
++        uint8_t *sd = av_packet_get_side_data(pkt, AV_PKT_DATA_DOVI_CONF, &sd_size);
++
++        if (sd && sd_size >= sizeof(r->dovi_ctx.cfg))
++            r->dovi_ctx.cfg = *(AVDOVIDecoderConfigurationRecord *)sd;
++
++        rkmpp_dovi_scan_packet(avctx, pkt, r->last_pts);
++    }
++
+     av_log(avctx, AV_LOG_DEBUG, "Wrote %d bytes to decoder\n", pkt->size);
+ 
+     if (mpp_pkt && avctx->codec_id != AV_CODEC_ID_MJPEG)
+@@ -1223,6 +1432,9 @@ static av_cold void rkmpp_decode_flush(AVCodecContext *avctx)
+ 
+     av_log(avctx, AV_LOG_DEBUG, "Decoder flushing\n");
+ 
++    ff_dovi_ctx_flush(&r->dovi_ctx);
++    rkmpp_dovi_pending_free(r);
++
+     if ((ret = r->mapi->reset(r->mctx)) == MPP_OK) {
+         r->eof = 0;
+         r->draining = 0;
+diff --git a/libavcodec/rkmppdec.h b/libavcodec/rkmppdec.h
+index 9a69d82df6..55d2737f33 100644
+--- a/libavcodec/rkmppdec.h
++++ b/libavcodec/rkmppdec.h
+@@ -43,8 +43,16 @@
+ #include "libavutil/opt.h"
+ #include "libavutil/pixdesc.h"
+ 
++#include "dovi_rpu.h"
++
+ #define MAX_SOC_NAME_LENGTH 128
+ 
++typedef struct RKMPPDoViPending {
++    int64_t      pts;
++    AVBufferRef *meta; /* AVDOVIMetadata */
++    AVBufferRef *rpu;  /* raw RPU payload */
++} RKMPPDoViPending;
++
+ typedef struct RKMPPDecContext {
+     const AVClass *class;
+ 
+@@ -68,6 +76,12 @@ typedef struct RKMPPDecContext {
+     int            afbc;
+     int            fast_parse;
+     int            buf_mode;
++
++    /* Dolby Vision RPU state, inherited from the bitstream. */
++    DOVIContext       dovi_ctx;
++    RKMPPDoViPending *dovi_pending;
++    int               nb_dovi_pending;
++    int               dovi_pending_cap;
+ } RKMPPDecContext;
+ 
+ enum {

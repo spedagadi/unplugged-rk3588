@@ -1,0 +1,42 @@
+[Unit]
+Description=Unplugged TV shell (Home, Video Processor, player)
+# The shell takes DRM master and owns the panel; it must start after the
+# kernel has brought up DRM/fbcon and after udev has settled the USB media.
+After=systemd-udev-settle.service udisks2.service
+Wants=udisks2.service
+# The library lives on the USB drive; start only once it is mounted, so the
+# boot scan indexes a real library instead of an empty folder.
+# A text console on tty1 would compete for the display.
+Conflicts=getty@tty1.service
+After=getty@tty1.service
+
+[Service]
+Type=simple
+User=pi
+Group=pi
+# HOME matters: the library database, artwork cache and settings all live
+# under it, and a system service does not inherit it.
+Environment=HOME=/home/pi
+Environment=XDG_RUNTIME_DIR=/run/user/1000
+# /tmp is persistent overlayfs on the minimal image. Never put render-thread
+# control/status writes there: OSD bitmap writes can stall them for 200+ ms.
+Environment=SH_ZION_CTL=/dev/shm/zion_ctl
+Environment=ZION_CTL=/dev/shm/zion_ctl
+Environment=SH_ZION_FACTS=/dev/shm/zion_facts
+Environment=ZION_FACTS=/dev/shm/zion_facts
+# NO SH_NORESCAN. The boot scan is cheap (~1 s) and the mountpoint guard in
+# rescan_library.sh refuses to prune when a media root is absent, so scanning
+# at boot cannot empty the library. Skipping it meant that a drive mounted by
+# udisks before our udev unit ran was never indexed at all.
+WorkingDirectory=/home/pi/shell
+# The media drive is mounted on demand by udisks; make sure it is there
+# before the library is read. Failure is not fatal (the app says so).
+ExecStart=/home/pi/shell/unplugged_shell
+Restart=on-failure
+RestartSec=3
+# Journald keeps the log bounded; `journalctl -u unplugged -f` follows it.
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

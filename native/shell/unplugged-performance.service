@@ -1,0 +1,14 @@
+[Unit]
+Description=Unplugged clock policy (performance governors)
+# Before the shell, so the first frame is already rendered at the final clocks.
+DefaultDependencies=no
+After=sysinit.target
+Before=unplugged.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/unplugged-performance
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

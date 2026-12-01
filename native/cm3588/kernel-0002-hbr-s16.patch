@@ -1,0 +1,50 @@
+diff --git a/drivers/gpu/drm/bridge/synopsys/dw-hdmi-qp-i2s-audio.c b/drivers/gpu/drm/bridge/synopsys/dw-hdmi-qp-i2s-audio.c
+index 462d196ee..0fc46944c 100644
+--- a/drivers/gpu/drm/bridge/synopsys/dw-hdmi-qp-i2s-audio.c
++++ b/drivers/gpu/drm/bridge/synopsys/dw-hdmi-qp-i2s-audio.c
+@@ -42,7 +42,7 @@ static inline void hdmi_mod(struct dw_hdmi_qp_i2s_audio_data *audio,
+ 	return audio->mod(hdmi, data, mask, reg);
+ }
+ 
+-static int dw_hdmi_qp_i2s_hw_params(struct device *dev, void *data,
++static int dw_hdmi_qp_i2s_configure(struct device *dev, void *data,
+ 				    struct hdmi_codec_daifmt *fmt,
+ 				    struct hdmi_codec_params *hparms)
+ {
+@@ -127,7 +127,8 @@ static int dw_hdmi_qp_i2s_hook_plugged_cb(struct device *dev, void *data,
+ }
+ 
+ static struct hdmi_codec_ops dw_hdmi_qp_i2s_ops = {
+-	.hw_params	= dw_hdmi_qp_i2s_hw_params,
++	.hw_params	= dw_hdmi_qp_i2s_configure,
++	.prepare	= dw_hdmi_qp_i2s_configure,
+ 	.audio_startup  = dw_hdmi_qp_i2s_audio_startup,
+ 	.audio_shutdown	= dw_hdmi_qp_i2s_audio_shutdown,
+ 	.get_eld	= dw_hdmi_qp_i2s_get_eld,
+diff --git a/drivers/gpu/drm/bridge/synopsys/dw-hdmi-qp.c b/drivers/gpu/drm/bridge/synopsys/dw-hdmi-qp.c
+index 2df4816e1..87412e310 100644
+--- a/drivers/gpu/drm/bridge/synopsys/dw-hdmi-qp.c
++++ b/drivers/gpu/drm/bridge/synopsys/dw-hdmi-qp.c
+@@ -651,13 +651,21 @@ void dw_hdmi_qp_set_audio_interface(struct dw_hdmi_qp *hdmi,
+ 		conf0 |= I2S_BPCUV_RCV_EN;
+ 		break;
+ 	default:
+-		conf0 = AUD_ASP | I2S_BPCUV_RCV_DIS;
++		if (hparms->channels == 8 &&
++		    (hparms->iec.status[0] & IEC958_AES0_NONAUDIO))
++			conf0 = AUD_HBR | I2S_BPCUV_RCV_DIS;
++		else
++			conf0 = AUD_ASP | I2S_BPCUV_RCV_DIS;
+ 		break;
+ 	}
+ 
+ 	hdmi_modb(hdmi, conf0, I2S_BPCUV_RCV_MSK | AUD_FORMAT_MSK,
+ 		  AUDIO_INTERFACE_CONFIG0);
+ 
++	dev_dbg(hdmi->dev, "audio: %u channels, format %u, status 0x%02x, mode %s\n",
++		hparms->channels, fmt->bit_fmt, hparms->iec.status[0],
++		(conf0 & AUD_FORMAT_MSK) == AUD_HBR ? "HBR" : "ASP");
++
+ 	/* Enable audio FIFO auto clear when overflow */
+ 	hdmi_modb(hdmi, AUD_FIFO_INIT_ON_OVF_EN, AUD_FIFO_INIT_ON_OVF_MSK,
+ 		  AUDIO_INTERFACE_CONFIG0);

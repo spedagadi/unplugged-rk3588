@@ -1,0 +1,71 @@
+--- a/src/shaders/colorspace.c
++++ b/src/shaders/colorspace.c
+@@ -2327,6 +2327,60 @@
+         const float knee_gain = fmaxf(knee_out - flare_frac, 1e-9f) /
+                                 fmaxf(knee_in, 1e-9f);
+ 
++        if (tone.function == &pl_tone_map_zion) {
++            // ORACLE: ps_convert_pq_to_sdr.hlsl selection 7 (REFERENCE, the
++            // rail's "Unplugged"), verbatim:
++            //     color.rgb = ToneMappingHablePeak(color.rgb * expTrimGain,
++            //                                      ceilNits / sdrNits);
++            // color.rgb there is nits/sdrNits and hable() is componentwise,
++            // so the curve is applied PER RGB CHANNEL in linear light.
++            const float sdr_nits = 120.0f;              // measured display white
++            // expTrimGain = 2^(trim/3) (DX11VideoProcessor.cpp:1499). The trim is
++            // the USER's exposure dial (m_iExposureTrim, default 0, -5..+5 thirds,
++            // PropPage.cpp:168) - never a house value. It arrives live in
++            // tone.constants.exposure via mpv's --tone-mapping-exposure, so a test
++            // needs no rebuild. Default 1.0 == trim 0.
++            const float exp_trim_gain = fmaxf(0.05f, tone.constants.exposure);
++            const float k_in  = (PL_COLOR_SDR_WHITE / sdr_nits) * exp_trim_gain;
++            const float out_nits = pl_hdr_rescale(PL_HDR_PQ, PL_HDR_NITS,
++                                                  tone.output_max);
++            const float k_out = out_nits / PL_COLOR_SDR_WHITE;
++            const float ceil_nits = (src.hdr.max_cll > 10.0f)
++                                  ? src.hdr.max_cll : 4.8f * sdr_nits;
++            const float cr = ceil_nits / sdr_nits;
++            const float denom = fmaxf(
++                (cr * (cr * 0.15f + 0.05f) + 0.004f) /
++                (cr * (cr * 0.15f + 0.50f) + 0.06f) - 0.0666667f, 1e-4f);
++            {
++                static int zc_logged;
++                if (!zc_logged++) fprintf(stderr,
++                    "[ZIONCURVE] max_cll=%.2f ceil_nits=%.2f denom=%.6f "
++                    "k_in=%.6f k_out=%.6f out_nits=%.2f trim_gain=%.6f\n",
++                    (double) src.hdr.max_cll, (double) ceil_nits,
++                    (double) denom, (double) k_in, (double) k_out,
++                    (double) out_nits, (double) exp_trim_gain);
++            }
++            GLSL("vec3 zk = max(color.rgb, 0.0) * "$";                  \n"
++                 "vec3 zm = (zk*(zk*0.15 + 0.05) + 0.004)               \n"
++                 "        / (zk*(zk*0.15 + 0.5) + 0.06) - 0.0666667;    \n"
++                 "zm /= "$";                                            \n"
++                 // ORACLE HEADROOM FIT: computed AFTER the 2020->709 matrix,
++                 // exactly as ps_convert_pq_to_sdr.hlsl does after the curve.
++                 // Dividing the 2020 colour by the 709 max channel is the same
++                 // scalar operation (a linear matrix commutes with a scalar), so
++                 // libplacebo's own conversion then lands on the oracle value.
++                 "vec3 z7 = mat3(1.660491002, -0.124550475, -0.018150763,  \n"
++                 "               -0.587641139, 1.132899897, -0.100578898,  \n"
++                 "               -0.072849863, -0.008349423, 1.118729661)  \n"
++                 "          * zm;                                         \n"
++                 "float zt = max(z7.r, max(z7.g, z7.b));                  \n"
++                 "zm = (zt > 1.0) ? zm / zt : zm;                         \n"
++                 "color.rgb = clamp(zm, 0.0, 1.0) * "$";                  \n",
++                 SH_FLOAT_DYN(k_in), SH_FLOAT_DYN(denom),
++                 SH_FLOAT_DYN(k_out));
++            ipt_convert(sh, rgb2lms_i, lms2ipt, false);
++        } else {
++
+ #pragma GLSL /* tone mapping */                                             \
+         @if (use_cr) {                                                      \
+             /* Detail-preserving recovery: shift down to the low-frequency  \
+@@ -2383,6 +2437,7 @@
+                             (vec3(tm_fl) + tm_r));
+ 
+         ipt_convert(sh, rgb2lms_i, lms2ipt, false);
++        }
+     }
+ 
+     if (need_gamut_map) {

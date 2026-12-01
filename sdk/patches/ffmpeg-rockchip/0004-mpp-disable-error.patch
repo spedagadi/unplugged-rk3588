@@ -1,0 +1,22 @@
+diff --git a/libavcodec/rkmppdec.c b/libavcodec/rkmppdec.c
+index bec4fb8d46..c3f439007b 100644
+--- a/libavcodec/rkmppdec.c
++++ b/libavcodec/rkmppdec.c
+@@ -292,6 +292,17 @@ static av_cold int rkmpp_decode_init(AVCodecContext *avctx)
+         ret = AVERROR_EXTERNAL;
+         goto fail;
+     }
++    {
++        /* Let the decoder conceal bitstream errors instead of aborting the
++         * VPU (which surfaces as "resetting for err 0x..." and a visible
++         * freeze). Matches what the vendor decode test does by default. */
++        int disable_error = 1;
++        if ((ret = r->mapi->control(r->mctx, MPP_DEC_SET_DISABLE_ERROR,
++                                    &disable_error)) != MPP_OK) {
++            av_log(avctx, AV_LOG_WARNING,
++                   "Failed to set decoder error concealment: %d\n", ret);
++        }
++    }
+ 
+     if (avctx->pix_fmt != AV_PIX_FMT_DRM_PRIME)
+         r->afbc = 0;

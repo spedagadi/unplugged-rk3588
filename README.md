@@ -12,6 +12,7 @@ No terminal commands are needed for normal setup.
 
 For the full control-by-control walkthrough, see the
 [webpage setup guide](docs/WEBPAGE-SETUP-GUIDE.md).
+Developers can also refer to the [CM3588 image build guide](docs/BUILD.md).
 
 ![Unplugged Home dashboard and movie library captured using the built-in PNG function](docs/images/dashboard.png)
 

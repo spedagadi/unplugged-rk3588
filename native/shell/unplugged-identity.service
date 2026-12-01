@@ -1,0 +1,28 @@
+[Unit]
+Description=Unplugged board identity (hostname from the SoC serial)
+# Runs before anything that would publish a name (NetworkManager, Avahi), and
+# only at boot: the script itself exits immediately if the name is already set.
+DefaultDependencies=no
+# local-fs.target is NOT enough: at that point the root filesystem can still be
+# mounted READ-ONLY and systemd-remount-fs has not run. Writing /etc/hostname
+# then fails, `set -e` ended the script silently, and the board kept the base
+# image's vendor name (CM3588) instead of unplugged-cm3588-<serial> — measured
+# on the flashed card. Order against the remount, and finish before hostnamed
+# caches /etc/hostname.
+After=local-fs.target systemd-remount-fs.service friendlyelec_firstuse.service
+Wants=systemd-remount-fs.service
+Before=network-pre.target NetworkManager.service avahi-daemon.service systemd-hostnamed.service
+# FIRST USE IS A WRITER TOO. The vendor's friendlyelec_firstuse.sh sets the
+# hostname to the board model ("CM3588") the first time a card boots; running
+# before it meant our name was overwritten in the same boot and the board came
+# up as CM3588 until the next restart. Order after it, and after hostnamed so
+# the cached static name is the one we wrote.
+ConditionPathExists=/proc/device-tree/serial-number
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/unplugged-identity
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

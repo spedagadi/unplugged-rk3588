@@ -1,0 +1,58 @@
+diff --git a/src/include/libplacebo/tone_mapping.h b/src/include/libplacebo/tone_mapping.h
+index b5e8aa42..dcd384a2 100644
+--- a/src/include/libplacebo/tone_mapping.h
++++ b/src/include/libplacebo/tone_mapping.h
+@@ -253,6 +253,9 @@ PL_API extern const struct pl_tone_map_function pl_tone_map_linear;
+ // downconverting from e.g. 10k nits to SDR.
+ PL_API extern const struct pl_tone_map_function pl_tone_map_linear_light;
+ 
++// Unplugged (Zion) selection-7 Hable pre-curve, evaluated in nits.
++PL_API extern const struct pl_tone_map_function pl_tone_map_zion;
++
+ // A list of built-in tone mapping functions, terminated by NULL
+ PL_API extern const struct pl_tone_map_function * const pl_tone_map_functions[];
+ PL_API extern const int pl_num_tone_map_functions; // excluding trailing NULL
+diff --git a/src/tone_mapping.c b/src/tone_mapping.c
+index a4a16322..d4b7f4b5 100644
+--- a/src/tone_mapping.c
++++ b/src/tone_mapping.c
+@@ -688,6 +688,31 @@ const struct pl_tone_map_function pl_tone_map_hable = {
+     .map = hable_map,
+ };
+ 
++// Unplugged selection-7 (TONE_CURVE_REFERENCE): the deterministic
++// Reference curve. m = hable((nits/sdrNits)*exposure) / hable(ceil/sdrNits),
++// per channel, output relative to the SDR white and scaled to the
++// target peak. Calibration defaults live in fused_pass.h.
++static void zion_map(float *lut, const struct pl_tone_map_params *params)
++{
++    const float sdr_nits = 120.0f, exposure = 1.5874f;
++    const float ceil_rel = fmaxf(params->input_max, 4.8f * sdr_nits) / sdr_nits;
++    const float denom = fmaxf(hable(ceil_rel), 1e-4f);
++
++    FOREACH_LUT(lut, x) {
++        const float nits = x;
++        float m = hable((nits / sdr_nits) * exposure) / denom;
++        m = fclampf(m, 0.0f, 1.0f);
++        x = m * params->output_max;
++    }
++}
++
++const struct pl_tone_map_function pl_tone_map_zion = {
++    .name = "zion",
++    .description = "Unplugged selection-7 (Hable, Reference)",
++    .scaling = PL_HDR_NITS,
++    .map = zion_map,
++};
++
+ static void gamma_map(float *lut, const struct pl_tone_map_params *params)
+ {
+     const float peak = rescale(params->input_max, params),
+@@ -759,6 +784,7 @@ const struct pl_tone_map_function * const pl_tone_map_functions[] = {
+     &pl_tone_map_gamma,
+     &pl_tone_map_linear,
+     &pl_tone_map_linear_light,
++    &pl_tone_map_zion,
+     NULL
+ };
+ 

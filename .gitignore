@@ -1,0 +1,39 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+
+# Builds / packages
+build/
+dist/
+*.spec.bak
+
+# IDE / OS
+.vs/
+.vscode/
+*.user
+Thumbs.db
+desktop.ini
+
+# Logs and local scratch
+*.log
+*.tmp
+.commit_msg.txt
+
+# Development scratch at the repo ROOT (probe/capture helpers, screenshots,
+# segments, kernel images). Root-anchored so real assets — e.g.
+# native/shell/www/assets/*.png — are never ignored.
+/_*
+/*.png
+/*.txt
+/*.bin
+/*.img
+/*.mka
+
+# OMDb key: the source is untracked and the masked module is GENERATED per
+# build (tools/gen_omdb_key.py). Neither may be committed.
+src/unplugged_mpv/media/_omdb_key.py
+src/unplugged_mpv/media/omdb_key_generated.py
