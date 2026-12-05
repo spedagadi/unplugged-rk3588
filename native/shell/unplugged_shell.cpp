@@ -61,6 +61,7 @@
 #include "bdmv_lang.h"
 #include "capabilities.h"
 #include "vp_engine.h"
+#include "capture_device.h"
 #include "vp_profile.h"
 #include "sub_place.h"
 #include "wifi.h"
@@ -3041,7 +3042,7 @@ static int shellPhase(ShellCtx &ctx, int *outW, int *outH) {
             }
             if (now_ms() >= nextRetry) {
                 nextRetry = now_ms() + 2000.0;
-                const int fd = open("/dev/video20", O_RDWR | O_CLOEXEC);
+                const int fd = open(capture_device(), O_RDWR | O_CLOEXEC);
                 if (fd < 0) {
                     fprintf(stderr, "shell: cannot check HDMI input: %s\n",
                             strerror(errno));
@@ -3085,8 +3086,6 @@ static int shellPhase(ShellCtx &ctx, int *outW, int *outH) {
     // into a black rectangle. The shutdown is deferred to the first presented
     // frame, below.
 
-    InfoPanel osd;
-    osd.init(W, H);          // retained for transient action toasts only
     // INFO starts HIDDEN, exactly as in the player: press once for the quick
     // card, twice for the detailed one, three times to dismiss. out.showStats
     // is a MIRROR of that cycle, not a "start visible" flag — reading it here
@@ -3241,7 +3240,7 @@ static int shellPhase(ShellCtx &ctx, int *outW, int *outH) {
         if (sourceRecovery && now_ms() >= sourceRetryAt) {
             const double t = now_ms();
             sourceRetryAt = t + 200.0;
-            const int fd = open("/dev/video20", O_RDWR | O_CLOEXEC);
+            const int fd = open(capture_device(), O_RDWR | O_CLOEXEC);
             bool locked = false;
             if (fd < 0) {
                 fprintf(stderr, "shell: cannot check HDMI input: %s\n", strerror(errno));
@@ -3326,10 +3325,6 @@ static int shellPhase(ShellCtx &ctx, int *outW, int *outH) {
                 lastFrameAt = t;
                 if (healPhase) {
                     fprintf(stderr, "shell: capture recovered after HPD cycle\n");
-                    // The source came back (often at a different mode, which is
-                    // what made the link drop). Say so over the picture: the
-                    // OSD draws on the frame that just resumed.
-                    osd.toast("HDMI link restored", 1.0f);
                     healPhase = 0;
                 }
             } else if (!sourceRecovery && cur->kind() == EngineKind::CaptureVp) {
@@ -3435,6 +3430,7 @@ static int shellPhase(ShellCtx &ctx, int *outW, int *outH) {
                         case PixelFormat::NV16_8_422: signal_pixel_format(si, "nv16"); break;
                         case PixelFormat::NV24_8_444: signal_pixel_format(si, "nv24"); break;
                         case PixelFormat::NV12_8_420: signal_pixel_format(si, "nv12"); break;
+                        case PixelFormat::NV15_10_420: signal_pixel_format(si, "nv15"); break;
                         default: break;
                     }
                     if (s.input.matrix != Matrix::Unknown)
@@ -3522,17 +3518,6 @@ static int shellPhase(ShellCtx &ctx, int *outW, int *outH) {
             }
         }
         if (presented) {
-            // Every web/remote action is acknowledged on screen — the Windows
-            // toast, bottom-centre — even when the info panel is hidden.
-            {
-                char msg[160];
-                double age = 0;
-                if (ctx.http.lastAction(msg, sizeof msg, &age) && age < 3000.0) {
-                    const double a = age < 2200.0 ? 1.0
-                                    : 1.0 - (age - 2200.0) / 800.0;
-                    osd.toast(msg, a);
-                }
-            }
             // SH_OSD_SNAP: one-shot PPM instrument alongside the requested PNG.
             {
                 static const char *osdSnap = getenv("SH_OSD_SNAP");
@@ -3614,7 +3599,6 @@ static int shellPhase(ShellCtx &ctx, int *outW, int *outH) {
         }
     }
     cur->stop();
-    osd.shutdown();
     // The capture presenter has released the CRTC and freed its buffers, so
     // this is the first moment the shell can own the panel again without a
     // second presenter flipping over it — and the moment its own 4K buffers

@@ -436,21 +436,6 @@ void HttpApi::stop() {
     }
 }
 
-void HttpApi::note_action(const char *text) {
-    std::lock_guard<std::mutex> lk(actionMu_);
-    snprintf(actionText_, sizeof actionText_, "%s", text ? text : "");
-    actionAt_ = now_ms();
-    actionValid_ = actionText_[0] != 0;
-}
-
-bool HttpApi::lastAction(char *out, size_t n, double *ageMs) const {
-    std::lock_guard<std::mutex> lk(actionMu_);
-    if (!actionValid_ || !out || n == 0) return false;
-    snprintf(out, n, "%s", actionText_);
-    if (ageMs) *ageMs = now_ms() - actionAt_;
-    return true;
-}
-
 void HttpApi::setFacts(const Facts &f) {
     if (!factsMu_) return;
     std::lock_guard<std::mutex> lk(*(std::mutex *)factsMu_);
@@ -784,9 +769,9 @@ void HttpApi::handle(int fd) {
         o += ",\"gpuWorkMs\":";
         jnum(o, f.gpuWorkMs);
         o += ",\"gpuMHz\":";
-        jnum(o, (double)(f.gpuHz / 1000000));
+        jnum(o, f.gpuHz < 0 ? -1 : (double)(f.gpuHz / 1000000));
         o += ",\"cpuMHz\":";
-        jnum(o, (double)(f.cpuHz / 1000));
+        jnum(o, f.cpuHz < 0 ? -1 : (double)(f.cpuHz / 1000));
         o += "},\"uptime\":";
         jnum(o, (double)f.uptimeSec);
         o += ",\"url\":";
@@ -926,14 +911,6 @@ void HttpApi::handle(int fd) {
             const std::string what = "preset-" + act;
             audit_line(what.c_str(), name.c_str(), to.c_str(), ok ? 1 : 0,
                        presets_ ? 1 : 0);
-            char note[128];
-            if (act == "apply")
-                snprintf(note, sizeof note, "Preset: %s",
-                         name.empty() ? "Default" : name.c_str());
-            else
-                snprintf(note, sizeof note, "Preset %s: %s", act.c_str(),
-                         name.c_str());
-            note_action(ok ? note : "Preset change refused");
         }
         std::string o = "{\"ok\":";
         o += ok ? "true" : "false";
@@ -1001,28 +978,6 @@ void HttpApi::handle(int fd) {
                 val.empty() ? "(none)" : val.c_str(), res);
         audit_line("set", key.c_str(), val.c_str(), res,
                    router_->get(key.c_str()));
-        {
-            // The TV's acknowledgement: what changed, with its name.
-            char note[128];
-            const char *label = Router::label(key.c_str());
-            if (res == ROUTER_OK) {
-                const double applied = router_->get(key.c_str());
-                const bool isBool = !strcmp(Router::kind(key.c_str()), "bool");
-                if (isBool)
-                    snprintf(note, sizeof note, "%s %s", label,
-                             applied > 0.5 ? "on" : "off");
-                else
-                    snprintf(note, sizeof note, "%s = %g", label, applied);
-            } else if (res == ROUTER_LOCKED) {
-                snprintf(note, sizeof note, "%s: locked by Default preset", label);
-            } else if (res == ROUTER_GATED) {
-                snprintf(note, sizeof note, "%s: not available on this device",
-                         label);
-            } else {
-                snprintf(note, sizeof note, "%s: not wired yet", label);
-            }
-            note_action(note);
-        }
         send(fd, "200 OK", "application/json", o.data(), o.size());
         return;
     }

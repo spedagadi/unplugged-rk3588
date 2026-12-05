@@ -88,6 +88,7 @@ bool FusedPass::init(const char *fragSrc, bool capture) {
     lRgb_ = glGetUniformLocation(prog_, "uRgb");
     lSrcRgb_ = glGetUniformLocation(prog_, "uSrcRgb");
     lSdrIn_ = glGetUniformLocation(prog_, "uSdrIn");
+    lInputBt709_ = glGetUniformLocation(prog_, "uInputBt709");
     lSrc_ = glGetUniformLocation(prog_, "src");
     lSdrNits_ = glGetUniformLocation(prog_, "uSdrNits");
     lExposure_ = glGetUniformLocation(prog_, "uExposure");
@@ -970,6 +971,7 @@ void FusedPass::draw(GLuint yTex, GLuint uvTex, GLuint elY, GLuint elUV) {
     glUniform2f(lSrc_, (float)w_, (float)h_);
     glUniform1f(lSrcRgb_, rgbOn_ ? 1.0f : 0.0f);
     glUniform1f(lSdrIn_, sdrOn_ ? 1.0f : 0.0f);
+    glUniform1f(lInputBt709_, inputBt709_ ? 1.0f : 0.0f);
     glUniform1i(lChroma420_, chroma420_);
     glUniform1i(lChroma444_, chroma444_);
     glUniform1i(lFlipY_, flipY_);

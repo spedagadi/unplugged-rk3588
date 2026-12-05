@@ -1,5 +1,7 @@
 ﻿#include "vp_engine.h"
 #include "router.h"
+#include "capture_device.h"
+#include "capture_timing.h"
 
 #include <linux/videodev2.h>
 #include <sys/ioctl.h>
@@ -19,6 +21,9 @@
 
 #ifndef V4L2_PIX_FMT_NV20
 #define V4L2_PIX_FMT_NV20 v4l2_fourcc('N', 'V', '2', '0')
+#endif
+#ifndef V4L2_PIX_FMT_NV15
+#define V4L2_PIX_FMT_NV15 v4l2_fourcc('N', 'V', '1', '5')
 #endif
 #ifndef DRM_FORMAT_R8
 #define DRM_FORMAT_R8 0x20203852u
@@ -72,22 +77,34 @@ bool VpEngine::openDevice(const char *dev) {
     // source captured as NV16 8-bit 4:2:2. 10-bit 4:2:2 (NV20) is what the
     // renderer's DV path wants; the rest are fallbacks for sources the receiver
     // will only deliver in a narrower layout.
-    {
-        static const unsigned kWant[] = {V4L2_PIX_FMT_NV20, V4L2_PIX_FMT_NV24,
-                                         V4L2_PIX_FMT_NV16, V4L2_PIX_FMT_NV12};
+    bool selected = false;
+    for (int attempt = 0; attempt < 10 && !selected; ++attempt) {
+        static const unsigned kWant[] = {V4L2_PIX_FMT_NV20, V4L2_PIX_FMT_NV15,
+                                         V4L2_PIX_FMT_NV24, V4L2_PIX_FMT_NV16,
+                                         V4L2_PIX_FMT_NV12};
+        bool busy = false;
         for (unsigned w : kWant) {
             v4l2_format t = fmt;
             t.fmt.pix_mp.pixelformat = w;
             t.fmt.pix_mp.field = V4L2_FIELD_NONE;
             t.fmt.pix_mp.num_planes = 1;
             if (ioctl(fd_, VIDIOC_S_FMT, &t) == 0) {
+                if (t.fmt.pix_mp.pixelformat != w) continue;
                 fmt = t;
+                selected = true;
                 fprintf(stderr, "vp: capture format '%c%c%c%c' accepted\n",
                         (char)(w & 0xff), (char)((w >> 8) & 0xff),
                         (char)((w >> 16) & 0xff), (char)((w >> 24) & 0xff));
                 break;
             }
+            if (errno == EBUSY) busy = true;
         }
+        if (!selected && busy && attempt < 9) usleep(200 * 1000);
+        else if (!selected) break;
+    }
+    if (!selected) {
+        fprintf(stderr, "vp: no supported capture format available\n");
+        return false;
     }
     // The RX's stream teardown after a mode switch is asynchronous; retry
     // briefly on EBUSY rather than treating it as a hard failure.
@@ -111,6 +128,7 @@ bool VpEngine::openDevice(const char *dev) {
     srcW_ = (int)fmt.fmt.pix_mp.width;
     srcH_ = (int)fmt.fmt.pix_mp.height;
     stride_ = (int)fmt.fmt.pix_mp.plane_fmt[0].bytesperline;
+    if (!validateCaptureTiming("allocating capture buffers")) return false;
     switch (fmt.fmt.pix_mp.pixelformat) {
         case V4L2_PIX_FMT_NV24:
             rows_ = 3.0f;
@@ -127,56 +145,30 @@ bool VpEngine::openDevice(const char *dev) {
             fmt_ = PixelFormat::NV12_8_420;
             eightBit_ = true;
             break;
-        default:
+        case V4L2_PIX_FMT_NV20:
             rows_ = 2.0f;   // NV20
             fmt_ = PixelFormat::NV20_10_422;
             eightBit_ = false;
             break;
+        case V4L2_PIX_FMT_NV15:
+            rows_ = 1.5f;
+            fmt_ = PixelFormat::NV15_10_420;
+            eightBit_ = false;
+            break;
+        default:
+            fprintf(stderr, "vp: driver returned unsupported capture format 0x%08x\n",
+                    fmt.fmt.pix_mp.pixelformat);
+            return false;
     }
 
     // ---- signal classification ---------------------------------------------
-    // Capture carries no side data: whatever the RX parsed out of the HDMI
-    // stream is all there is. The one thing the RX will NOT tell us is the
-    // transfer function: rk_hdmirx passes through the raw ITU code 0x78 (120)
-    // for every stream instead of a V4L2 enum (the same reason
-    // input_desc_from_v4l2 infers the transfer from the colour family). Testing
-    // xfer_func for V4L2_XFER_FUNC_SMPTE2084 alone therefore failed on EVERY
-    // BT.2020 capture and fell through to Signal::Dv — an HDR10 feed was
-    // labelled Dolby Vision on the page and in the log.
-    //
-    // Infer it the way the renderer does, and use the one thing the receiver
-    // does report — the capture depth — to separate the two BT.2020 feeds:
-    //   10-bit 4:2:2  -> HDR10 (LLDV is an 8-bit 4:2:2 signal; TV-led DV is
-    //                          8-bit 4:4:4)
-    //    8-bit        -> Dolby Vision (the player already applied the RPU)
-    // A valid xfer_func, if a future driver provides one, always wins.
+    // Older receivers may leave xfer_func invalid. Preserve the existing
+    // BT.2020/depth heuristic in that case; it is not proof of HDR type.
     {
-        static const unsigned kRawItuXferUnknown = 0x78u;
         const unsigned cs = (unsigned)fmt.fmt.pix_mp.colorspace;
         const unsigned xf = (unsigned)fmt.fmt.pix_mp.xfer_func;
-        transferReported_ = xf == V4L2_XFER_FUNC_SMPTE2084 ||
-                            xf == V4L2_XFER_FUNC_SRGB ||
-                            xf == V4L2_XFER_FUNC_709;
-        const bool wideGamut = (cs == (unsigned)V4L2_COLORSPACE_BT2020);
-        const bool xfReported =
-            xf != kRawItuXferUnknown && xf != (unsigned)V4L2_XFER_FUNC_DEFAULT;
-        const bool pq = xfReported
-                            ? xf == (unsigned)V4L2_XFER_FUNC_SMPTE2084
-                            : (wideGamut && !eightBit_);
-        // V4L2 colorspaces that mean "ordinary video", i.e. SDR.
-        const bool sdrCs = (cs == (unsigned)V4L2_COLORSPACE_SRGB) ||
-                           (cs == (unsigned)V4L2_COLORSPACE_REC709) ||
-                           (cs == (unsigned)V4L2_COLORSPACE_SMPTE170M) ||
-                           (cs == (unsigned)V4L2_COLORSPACE_470_SYSTEM_BG) ||
-                           (cs == (unsigned)V4L2_COLORSPACE_470_SYSTEM_M) ||
-                           (cs == (unsigned)V4L2_COLORSPACE_JPEG);
-        if (wideGamut) {
-            signal_ = pq ? Signal::Hdr10 : Signal::Dv;
-        } else if (sdrCs) {
-            signal_ = Signal::Sdr;
-        } else {
-            signal_ = Signal::Unknown;
-        }
+        transferReported_ = capture_transfer_reported(xf);
+        signal_ = classify_capture_signal(cs, xf, eightBit_);
         fprintf(stderr,
                 "vp: signal colorspace=%u xfer=%u quant=%u -> %s%s%s\n",
                 (unsigned)cs, (unsigned)xf, (unsigned)fmt.fmt.pix_mp.quantization,
@@ -184,7 +176,7 @@ bool VpEngine::openDevice(const char *dev) {
               : signal_ == Signal::Hdr10 ? "HDR10"
               : signal_ == Signal::Sdr ? "SDR" : "unknown",
                 eightBit_ ? " (8-bit capture)" : " (10-bit capture)",
-                xfReported ? "" : " [xfer not reported; inferred from depth]");
+                transferReported_ ? "" : " [xfer not reported; inferred]");
     }
     if (!input_desc_from_v4l2(
             (uint32_t)fmt.fmt.pix_mp.pixelformat,
@@ -353,7 +345,7 @@ void VpEngine::pushSettings()
 
 bool VpEngine::start() {
     if (panelW_ <= 0 || panelH_ <= 0) return false;
-    if (!openDevice("/dev/video20") || !importBuffers()) {
+    if (!openDevice(capture_device()) || !importBuffers()) {
         stop();
         return false;
     }
@@ -378,6 +370,7 @@ bool VpEngine::start() {
         case PixelFormat::NV16_8_422:  kind_ = 1; break;
         case PixelFormat::NV12_8_420:  kind_ = 2; break;
         case PixelFormat::NV24_8_444:  kind_ = 3; break;
+        case PixelFormat::NV15_10_420: kind_ = 4; break;
         default:
             fprintf(stderr, "vp: unsupported capture format, refusing to "
                     "guess\n");
@@ -389,6 +382,7 @@ bool VpEngine::start() {
     // visible until the acquisition gate accepts the first video frame.
     // SDR is gamma-encoded: the PQ tone map must not run on it.
     zion_render_set_source_sdr(zr_, signal_ == Signal::Sdr ? 1 : 0);
+    zion_render_set_input_bt709(zr_, inputDesc_.matrix == Matrix::BT709 ? 1 : 0);
     if (!zion_render_prepare_r8(zr_, kind_, srcW_, srcH_)) {
         fprintf(stderr, "vp: capture renderer preparation failed\n");
         stop();
@@ -484,17 +478,23 @@ bool VpEngine::tick(double nowMs) {
             return false;
         }
     }
-    if (presentReady_ && nowMs >= nextLockCheckMs_) {
+    if (streaming_ && nowMs >= nextLockCheckMs_) {
         nextLockCheckMs_ = nowMs + 100.0;
         v4l2_dv_timings timings{};
         if (ioctl(fd_, VIDIOC_QUERY_DV_TIMINGS, &timings) == 0) {
             lostLockChecks_ = 0;
+            if (!capture_timing_matches(timings, srcW_, srcH_)) {
+                fprintf(stderr, "vp: HDMI timing changed from %dx%d to %ux%u\n",
+                        srcW_, srcH_, timings.bt.width, timings.bt.height);
+                sourceChanged_ = true;
+                return false;
+            }
         } else if (errno == ENOLINK || errno == ENOLCK || errno == ENODATA) {
-            if (++lostLockChecks_ >= 2) {
+            if (presentReady_ && ++lostLockChecks_ >= 2) {
                 fprintf(stderr, "vp: HDMI timing lock lost\n");
                 sourceChanged_ = true;
             }
-            return false;
+            if (presentReady_) return false;
         } else if (errno != EINTR) {
             perror("vp: query HDMI timing during capture");
         }
@@ -512,10 +512,23 @@ bool VpEngine::tick(double nowMs) {
     if (pfd.revents & POLLPRI) {
         v4l2_event event{};
         if (ioctl(fd_, VIDIOC_DQEVENT, &event) == 0) {
-            if (event.type == V4L2_EVENT_SOURCE_CHANGE && presentReady_) {
-                fprintf(stderr, "vp: HDMI source change (flags 0x%x)\n",
-                        event.u.src_change.changes);
-                sourceChanged_ = true;
+            if (event.type == V4L2_EVENT_SOURCE_CHANGE) {
+                if (presentReady_) {
+                    fprintf(stderr, "vp: HDMI source change (flags 0x%x)\n",
+                            event.u.src_change.changes);
+                    sourceChanged_ = true;
+                } else {
+                    v4l2_dv_timings timings{};
+                    if (ioctl(fd_, VIDIOC_QUERY_DV_TIMINGS, &timings) == 0) {
+                        if (!capture_timing_matches(timings, srcW_, srcH_)) {
+                            fprintf(stderr, "vp: HDMI source changed during acquisition\n");
+                            sourceChanged_ = true;
+                        }
+                    } else if (errno != ENOLINK && errno != ENOLCK &&
+                               errno != ENODATA && errno != EINTR) {
+                        perror("vp: query timing after source change");
+                    }
+                }
             }
         } else if (errno != EAGAIN && errno != EINTR) {
             perror("vp: dequeue source event");
@@ -705,6 +718,21 @@ bool VpEngine::tick(double nowMs) {
     return true;
 }
 
+bool VpEngine::validateCaptureTiming(const char *stage) {
+    v4l2_dv_timings timings{};
+    if (ioctl(fd_, VIDIOC_QUERY_DV_TIMINGS, &timings) < 0) {
+        fprintf(stderr, "vp: cannot verify HDMI timing before %s: %s\n",
+                stage, strerror(errno));
+        return false;
+    }
+    if (!capture_timing_matches(timings, srcW_, srcH_)) {
+        fprintf(stderr, "vp: capture %dx%d differs from HDMI %ux%u before %s\n",
+                srcW_, srcH_, timings.bt.width, timings.bt.height, stage);
+        return false;
+    }
+    return true;
+}
+
 bool VpEngine::startStreaming() {
     if (cardFd_ < 0) {
         fprintf(stderr, "vp: cannot stream without a DRM presenter\n");
@@ -738,6 +766,7 @@ bool VpEngine::startStreaming() {
     // init() allocates scanout buffers; only endFrame() takes the display.
     // Finish allocation/compilation before the receiver can exhaust its queue.
     glFinish();
+    if (!validateCaptureTiming("streaming")) return false;
     enum v4l2_buf_type type = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE;
     for (int i = 0; i < 10; ++i) {
         if (ioctl(fd_, VIDIOC_STREAMON, &type) == 0) {

@@ -214,16 +214,6 @@ int Router::set_unlocked(const char *key, double value) {
     return apply(key, value, true);
 }
 
-const char *Router::label(const char *key) {
-    const Row210 *r = row_for(key);
-    return (r && r->label && *r->label) ? r->label : (key ? key : "");
-}
-
-const char *Router::kind(const char *key) {
-    const Row210 *r = row_for(key);
-    return (r && r->kind) ? r->kind : "";
-}
-
 void Router::set_policy_lock(const char *key, bool on, const char *reason) {
     if (!key || !*key) return;
     std::lock_guard<std::recursive_mutex> renderLock(renderMu_);

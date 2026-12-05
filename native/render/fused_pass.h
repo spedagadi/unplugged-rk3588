@@ -116,6 +116,7 @@ public:
     void setChroma444(bool on) { chroma444_ = on ? 1 : 0; }
     // SDR (gamma-encoded) source: bypass the PQ tone map entirely.
     void setSdrSource(bool on) { sdrOn_ = on; }
+    void setInputBt709(bool on) { inputBt709_ = on; }
     // Whether the source is stored bottom-up relative to the framebuffer.
     void setFlipY(bool on) { flipY_ = on ? 1 : 0; }
     // EL planes arrive as unpacked float textures (zero-copy path) rather than
@@ -218,7 +219,8 @@ private:
     void buildGradeLut();
     void createSkinLut();
     GLint lY_ = -1, lUV_ = -1, lPq_ = -1, lEnc_ = -1, lRgb_ = -1;
-    GLint lSrcRgb_ = -1, lSdrIn_ = -1, lSrc_ = -1;
+    GLint lSrcRgb_ = -1, lSdrIn_ = -1, lInputBt709_ = -1, lSrc_ = -1;
+    bool inputBt709_ = false;
     GLint lSdrNits_ = -1, lExposure_ = -1, lPeak_ = -1, lSharpen_ = -1;
     GLint lMlOn_ = -1, lMlG_ = -1, lMlS_ = -1, lMlR_ = -1, lMlToe_ = -1;
     GLint lMlKnee_ = -1, lMlGuard_ = -1, lMlHiKnee_ = -1, lMlPeakPq_ = -1;

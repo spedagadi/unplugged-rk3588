@@ -16,6 +16,7 @@ enum class PixelFormat : uint8_t {
     NV16_8_422,    // 8-bit YCbCr 4:2:2
     NV24_8_444,    // 8-bit YCbCr 4:4:4
     NV12_8_420,    // 8-bit YCbCr 4:2:0
+    NV15_10_420,   // packed 10-bit YCbCr 4:2:0
     Unknown,
 };
 

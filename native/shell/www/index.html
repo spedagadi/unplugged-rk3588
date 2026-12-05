@@ -1699,11 +1699,14 @@ function paintInfo(f){
 
   const hw = f.hw || {};
   const t = (v) => (v === undefined || v < 0 ? "—" : Number(v).toFixed(1) + " °C");
+  const metric = (v, unit, min) =>
+    (v === undefined || v === null || !Number.isFinite(Number(v)) ||
+     Number(v) < min ? "—" : Number(v) + " " + unit);
   set("gpu", "Mali-G610 · " + t(hw.gpuTemp) + " · " +
-    (hw.gpuPct || 0) + " % · " + (hw.gpuMHz || 0) + " MHz");
+    metric(hw.gpuPct, "%", 0) + " · " + metric(hw.gpuMHz, "MHz", 1));
   // Same order as the GPU row: name · temperature · usage · clock.
   set("cpu", "RK3588 · " + t(hw.cpuTemp) + " · " +
-    (hw.cpuPct || 0) + " % · " + (hw.cpuMHz || 0) + " MHz");
+    metric(hw.cpuPct, "%", 0) + " · " + metric(hw.cpuMHz, "MHz", 1));
   // The present-stage window omits earlier ingress/analysis work and can
   // overlap it on the GPU. Do not call the difference unused frame budget.
   {

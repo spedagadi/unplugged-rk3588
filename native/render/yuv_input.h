@@ -1,10 +1,8 @@
 ﻿// Input stage: capture layout -> planar R16F/RG16F code-space textures.
 //
 // Owns the unpack program and the two plane textures. The fused pass samples
-// these; the VP backend feeds it an R8 view of the capture buffer. Only the
-// packed 10-bit 4:2:2 layout (NV20) is supported here; the 8-bit SDR layouts
-// are handled by the direct-view path until they are folded into the post
-// chain.
+// these; the VP backend feeds it an R8 view of the capture buffer. Packed
+// 10-bit 4:2:2 and 4:2:0 (NV20/NV15) and 8-bit layouts are supported.
 #pragma once
 
 #include <GLES3/gl3.h>

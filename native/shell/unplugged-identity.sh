@@ -10,16 +10,20 @@
 # hostname would do.
 set -u
 
+prefix=${UNPLUGGED_IDENTITY_PREFIX:-unplugged-cm3588}
+case "$prefix" in
+    *[!a-z0-9-]*|'') echo "invalid identity prefix" >&2; exit 1 ;;
+esac
 current=$(hostname 2>/dev/null || echo "")
 case "$current" in
-    unplugged-cm3588-*) exit 0 ;;   # already named: never rewrite on boot
+    "$prefix"-*) exit 0 ;;
 esac
 
 serial=$(tr -d '\0\r\n ' < /proc/device-tree/serial-number 2>/dev/null || true)
 [ -n "$serial" ] || { echo "no SoC serial; keeping '$current'" >&2; exit 0; }
 short=$(printf '%s' "$serial" | cut -c1-4 | tr 'A-Z' 'a-z')
 [ -n "$short" ] || exit 0
-new="unplugged-cm3588-$short"
+new="$prefix-$short"
 
 # NOT hostnamectl: this runs before D-Bus (DefaultDependencies=no), and
 # hostnamectl needs the bus. Writing the file and the kernel name directly is

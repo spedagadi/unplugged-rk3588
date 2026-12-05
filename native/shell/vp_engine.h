@@ -1,4 +1,4 @@
-// VP backend: V4L2 capture (NV20/NV16/NV24/NV12) imported straight into GL.
+// VP backend: V4L2 capture (NV20/NV15/NV16/NV24/NV12) imported straight into GL.
 //
 // The engine owns ONLY the capture side: V4L2 buffers, their EGL import and
 // the signal classification a capture can offer. Everything from the unpack
@@ -17,6 +17,7 @@
 
 #include "engine.h"        // render_types.h only: GL-free
 #include "capture_drop_estimate.h"
+#include "capture_signal.h"
 #include "zion_render.h"
 
 class Router;
@@ -79,6 +80,7 @@ public:
 private:
     bool openDevice(const char *dev);
     bool importBuffers();
+    bool validateCaptureTiming(const char *stage);
     bool startStreaming();
     void closeDevice();
     void pushSettings();
@@ -88,7 +90,7 @@ private:
     // player that already applied the RPU — exactly the metadata-free case the
     // Windows renderer keys its ceiling fallback on. HDR10 is the same colours
     // WITH metadata; SDR is neither.
-    enum class Signal { Unknown, Sdr, Hdr10, Dv };
+    using Signal = CaptureSignal;
     Signal signal_ = Signal::Unknown;
     bool eightBit_ = false;
     bool transferReported_ = false;
@@ -118,8 +120,7 @@ private:
 
     struct zion_render *zr_ = nullptr;   // the shared renderer
     Router *router_ = nullptr;           // settings source (may be null)
-    int kind_ = 0;                       // 0 = 10-bit packed, 1 = 8-bit 4:2:2,
-                                         // 2 = 8-bit 4:2:0
+    int kind_ = 0;
     struct zion_tone tone_ = {120.0f, 1.0f, 576.0f, 1.0f, 203.0f};
     struct zion_grade grade_ = {1.0f, 1.0f, 1.0f, 0.0f, 0.0f,
                                 0.25f, 0.85f, 0.7649f, 0.0f, 0.0f};

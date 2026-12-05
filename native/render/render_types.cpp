@@ -7,6 +7,9 @@
 #ifndef V4L2_PIX_FMT_NV20
 #define V4L2_PIX_FMT_NV20 v4l2_fourcc('N', 'V', '2', '0')
 #endif
+#ifndef V4L2_PIX_FMT_NV15
+#define V4L2_PIX_FMT_NV15 v4l2_fourcc('N', 'V', '1', '5')
+#endif
 
 namespace uq {
 
@@ -16,6 +19,7 @@ const char *pixel_format_name(PixelFormat f) {
         case PixelFormat::NV16_8_422: return "NV16 8-bit 4:2:2";
         case PixelFormat::NV24_8_444: return "NV24 8-bit 4:4:4";
         case PixelFormat::NV12_8_420: return "NV12 8-bit 4:2:0";
+        case PixelFormat::NV15_10_420: return "NV15 10-bit 4:2:0";
         default: return "unknown format";
     }
 }
@@ -62,6 +66,7 @@ bool input_desc_from_v4l2(uint32_t pixfmt, uint32_t colorspace,
         case V4L2_PIX_FMT_NV16: d.format = PixelFormat::NV16_8_422; break;
         case V4L2_PIX_FMT_NV24: d.format = PixelFormat::NV24_8_444; break;
         case V4L2_PIX_FMT_NV12: d.format = PixelFormat::NV12_8_420; break;
+        case V4L2_PIX_FMT_NV15: d.format = PixelFormat::NV15_10_420; break;
         default: out->format = PixelFormat::Unknown; return false;
     }
 

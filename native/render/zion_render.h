@@ -103,6 +103,7 @@ int zion_render_auto_grade(struct zion_render *z, int on, const char *modelsDir)
 // than running SDR through a PQ curve. The capture path decides this from the
 // signal; the file player from mpv's params.
 void zion_render_set_source_sdr(struct zion_render *z, int on);
+void zion_render_set_input_bt709(struct zion_render *z, int on);
 
 // Active-picture rect from the detected bars, {left, bottom, right, top} in
 // source UV (bottom-up), i.e. exactly NlsDrawParams::active. Uses the Windows
@@ -306,6 +307,8 @@ void zion_render_frame_dmabuf(struct zion_render *z,
 //   0 = 10-bit packed 4:2:2 (NV20, an HDR10 capture)
 //   1 =  8-bit 4:2:2   (NV16 â€” what the RX delivers for a Dolby Vision source)
 //   2 =  8-bit 4:2:0   (NV12)
+//   3 =  8-bit 4:4:4   (NV24)
+//   4 = 10-bit packed 4:2:0 (NV15)
 // Compile/allocate capture ingress and AUTO/grade resources before STREAMON.
 // Does not consume a frame, update scene history or change scanout.
 int zion_render_prepare_r8(struct zion_render *z, int kind, int srcW, int srcH);

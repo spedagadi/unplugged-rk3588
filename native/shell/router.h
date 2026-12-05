@@ -132,11 +132,6 @@ public:
 
     // What is wired so far, for the sweep report.
     static bool is_wired(const char *key);
-    // The row's label ("SDR display nits") and kind ("bool", "slider"...), for
-    // on-screen acknowledgements that read like English.
-    static const char *label(const char *key);
-    static const char *kind(const char *key);
-
 private:
     void push();
     void seed_defaults();

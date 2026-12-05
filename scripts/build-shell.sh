@@ -44,7 +44,11 @@ bdmv_lang.cpp sub_place.cpp wifi.cpp catalog.cpp artwork.cpp facts.cpp ui.cpp \
 info_card.cpp third_party/qrcodegen/qrcodegen.cpp"
 
 $CXX -O2 -std=c++17 -pthread -o "$OUT/unplugged_shell" $SOURCES $INC $LF \
-  > "$OUT/shell-build.log" 2>&1 || { grep -n "error:" "$OUT/shell-build.log" | head -20; exit 1; }
+  > "$OUT/shell-build.log" 2>&1 || {
+    grep -En 'error:|undefined reference|cannot find' "$OUT/shell-build.log" | head -20
+    echo "Full build log: $OUT/shell-build.log" >&2
+    exit 1
+  }
 
 file "$OUT/unplugged_shell"
 sha256sum "$OUT/unplugged_shell"

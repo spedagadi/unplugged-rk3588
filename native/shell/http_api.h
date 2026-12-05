@@ -67,11 +67,11 @@ public:
         float active[4] = {0, 0, 1, 1};
         int barsArmed = 0;
         double gpuTempC = -1, cpuTempC = -1;
-        int gpuPct = 0;
+        int gpuPct = -1;
         // True CPU utilisation, from /proc/stat deltas (once a second, on the
         // facts thread). The GPU percentage beside it is devfreq duty, which
         // answers a different question — this one is the CPU's own busy time.
-        int cpuPct = 0;
+        int cpuPct = -1;
         // The output refresh rate the presenter is actually running, in Hz.
         // The page derives a frame's allowance from it (1000/hz); it must never
         // be assumed, because the rate follows the source or the integer row.
@@ -87,7 +87,7 @@ public:
         // wait for the previous flip. This is the number that moves when a
         // live stage is toggled.
         float gpuWorkMs = -1.0f;
-        long long gpuHz = 0, cpuHz = 0;
+        long long gpuHz = -1, cpuHz = -1;
         long long uptimeSec = 0;
         const char *url = "";        // where this page is served from
         const char *ip = "";         // the LAN address in that URL
@@ -157,11 +157,6 @@ public:
         cmdCtx_ = ctx;
     }
 
-    // The most recent mutation, so the TV can acknowledge it on screen ("SDR
-    // display nits = 120"). Returns false when nothing has happened yet;
-    // `ageMs` is how long ago it was.
-    bool lastAction(char *out, size_t n, double *ageMs) const;
-
 private:
     void loop();
     void handle(int fd);
@@ -172,12 +167,6 @@ private:
     cfg::Presets *presets_ = nullptr;
     CommandHook cmdHook_ = nullptr;
     void *cmdCtx_ = nullptr;
-    // Last action, for the on-screen acknowledgement.
-    mutable std::mutex actionMu_;
-    char actionText_[128] = {0};
-    double actionAt_ = 0.0;
-    bool actionValid_ = false;
-    void note_action(const char *text);
     int listenFd_ = -1;
     char www_[256] = {0};
     void *thread_ = nullptr;      // std::thread*

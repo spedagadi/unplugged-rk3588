@@ -1563,8 +1563,9 @@ static bool init_capture_pass(struct zion_render *z, int kind, int srcW, int src
         // Layout is DERIVED from what the driver negotiated, never assumed:
         //   0 NV20 10-bit packed 4:2:2 · 1 NV16 8-bit 4:2:2
         //   2 NV12 8-bit 4:2:0        · 3 NV24 8-bit 4:4:4
-        z->yuvCap.setEightBit(kind != 0);
-        z->yuvCap.setChroma420(kind == 2);
+        //   4 NV15 10-bit 4:2:0
+        z->yuvCap.setEightBit(kind != 0 && kind != 4);
+        z->yuvCap.setChroma420(kind == 2 || kind == 4);
         z->yuvCap.setChroma444(kind == 3);
         if (!z->yuvCap.init(srcW, srcH)) {
             fprintf(stderr, "zion: capture unpack init failed\n");
@@ -1572,12 +1573,13 @@ static bool init_capture_pass(struct zion_render *z, int kind, int srcW, int src
         }
         z->capKind = kind;
         // The fused pass indexes chroma the way the unpacker stored it.
-        z->fpZc.setChroma420(kind == 2);
+        z->fpZc.setChroma420(kind == 2 || kind == 4);
         z->fpZc.setChroma444(kind == 3);
-        static const char *kKindName[4] = {"10-bit 4:2:2", "8-bit 4:2:2",
-                                           "8-bit 4:2:0", "8-bit 4:4:4"};
+        static const char *kKindName[] = {"10-bit 4:2:2", "8-bit 4:2:2",
+                                           "8-bit 4:2:0", "8-bit 4:4:4",
+                                           "10-bit 4:2:0"};
         fprintf(stderr, "zion: capture ingest %dx%d kind=%d (%s)\n", srcW, srcH,
-                kind, kKindName[kind & 3]);
+                kind, kKindName[kind]);
     }
     return init_float_pass(z, srcW, srcH, true);
 }
@@ -1585,7 +1587,7 @@ static bool init_capture_pass(struct zion_render *z, int kind, int srcW, int src
 extern "C" int zion_render_prepare_r8(struct zion_render *z, int kind,
                                       int srcW, int srcH)
 {
-    if (!z || !z->ready || kind < 0 || kind > 3 || srcW <= 0 || srcH <= 0)
+    if (!z || !z->ready || kind < 0 || kind > 4 || srcW <= 0 || srcH <= 0)
         return 0;
     if (!init_capture_pass(z, kind, srcW, srcH)) return 0;
     prepare_auto_models(z);
@@ -1647,7 +1649,7 @@ extern "C" int zion_render_frame_r8_checked(struct zion_render *z, unsigned tex,
                                      int outW, int outH, int vpX, int vpY,
                                      int vpW, int vpH, int flipY)
 {
-    if (!z || !z->ready || !tex || kind < 0 || kind > 3 ||
+    if (!z || !z->ready || !tex || kind < 0 || kind > 4 ||
         srcW <= 0 || srcH <= 0) return 0;
     z->prof.frameBegin();
     using clk = std::chrono::steady_clock;
@@ -2190,6 +2192,14 @@ extern "C" void zion_render_set_source_sdr(struct zion_render *z, int on)
     z->fp.setSdrSource(on != 0);
     z->fpZc.setSdrSource(on != 0);
     z->fpRgb.setSdrSource(on != 0);
+}
+
+extern "C" void zion_render_set_input_bt709(struct zion_render *z, int on)
+{
+    if (!z) return;
+    z->fp.setInputBt709(on != 0);
+    z->fpZc.setInputBt709(on != 0);
+    z->fpRgb.setInputBt709(on != 0);
 }
 
 extern "C" void zion_render_status(struct zion_render *z,
