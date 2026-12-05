@@ -16,6 +16,7 @@ works; test the exact image on the target.
 | Board | SoC | Pipeline | RAM budget | Guide |
 |---|---|---|---|---|
 | Radxa ROCK 5 ITX | RK3588 | pinned Radxa kernel + FriendlyElec rootfs + Radxa boot region | 4 GiB (`mem=4G`) | [rock5itx.md](boards/rock5itx.md) |
+| Orange Pi 5 Plus | RK3588 | pinned Orange Pi 6.1.99 kernel + FriendlyElec rootfs + vendor U-Boot head (**validation**) | 4 GiB (`mem=4G`) | [opi5plus.md](boards/opi5plus.md) |
 | FriendlyElec CM3588 | RK3588 | FriendlyElec sd-fuse + vendor images | 4 GiB (`mem=4G`) | [cm3588.md](boards/cm3588.md) |
 
 ## Repository layout

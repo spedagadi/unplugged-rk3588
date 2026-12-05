@@ -1,0 +1,257 @@
+diff --git a/drivers/gpu/drm/bridge/synopsys/dw-hdmi-qp-i2s-audio.c b/drivers/gpu/drm/bridge/synopsys/dw-hdmi-qp-i2s-audio.c
+index 3e9593001..56466574c 100644
+--- a/drivers/gpu/drm/bridge/synopsys/dw-hdmi-qp-i2s-audio.c
++++ b/drivers/gpu/drm/bridge/synopsys/dw-hdmi-qp-i2s-audio.c
+@@ -42,7 +42,7 @@ static inline void hdmi_mod(struct dw_hdmi_qp_i2s_audio_data *audio,
+ 	return audio->mod(hdmi, data, mask, reg);
+ }
+ 
+-static int dw_hdmi_qp_i2s_hw_params(struct device *dev, void *data,
++static int dw_hdmi_qp_i2s_configure(struct device *dev, void *data,
+ 				    struct hdmi_codec_daifmt *fmt,
+ 				    struct hdmi_codec_params *hparms)
+ {
+@@ -127,7 +127,8 @@ static int dw_hdmi_qp_i2s_hook_plugged_cb(struct device *dev, void *data,
+ }
+ 
+ static struct hdmi_codec_ops dw_hdmi_qp_i2s_ops = {
+-	.hw_params	= dw_hdmi_qp_i2s_hw_params,
++	.hw_params	= dw_hdmi_qp_i2s_configure,
++	.prepare	= dw_hdmi_qp_i2s_configure,
+ 	.audio_startup  = dw_hdmi_qp_i2s_audio_startup,
+ 	.audio_shutdown	= dw_hdmi_qp_i2s_audio_shutdown,
+ 	.get_eld	= dw_hdmi_qp_i2s_get_eld,
+diff --git a/drivers/gpu/drm/bridge/synopsys/dw-hdmi-qp.c b/drivers/gpu/drm/bridge/synopsys/dw-hdmi-qp.c
+index d4ba989b1..6f0e290c0 100644
+--- a/drivers/gpu/drm/bridge/synopsys/dw-hdmi-qp.c
++++ b/drivers/gpu/drm/bridge/synopsys/dw-hdmi-qp.c
+@@ -7,6 +7,7 @@
+ #include <linux/bitfield.h>
+ #include <linux/clk.h>
+ #include <linux/delay.h>
++#include <linux/workqueue.h>
+ #include <linux/dma-mapping.h>
+ #include <linux/err.h>
+ #include <linux/extcon-provider.h>
+@@ -352,6 +353,9 @@ struct dw_hdmi_qp {
+ 	enum drm_connector_status last_connector_result;
+ 
+ 	struct work_struct flt_work;
++	struct delayed_work audmon_work;
++	unsigned int audmon_last, audmon_min, audmon_max;
++	unsigned int audmon_changes, audmon_samples;
+ 	struct workqueue_struct *workqueue;
+ };
+ 
+@@ -633,13 +637,21 @@ void dw_hdmi_qp_set_audio_interface(struct dw_hdmi_qp *hdmi,
+ 		conf0 |= I2S_BPCUV_RCV_EN;
+ 		break;
+ 	default:
+-		conf0 = AUD_ASP | I2S_BPCUV_RCV_DIS;
++		if (hparms->channels == 8 &&
++		    (hparms->iec.status[0] & IEC958_AES0_NONAUDIO))
++			conf0 = AUD_HBR | I2S_BPCUV_RCV_DIS;
++		else
++			conf0 = AUD_ASP | I2S_BPCUV_RCV_DIS;
+ 		break;
+ 	}
+ 
+ 	hdmi_modb(hdmi, conf0, I2S_BPCUV_RCV_MSK | AUD_FORMAT_MSK,
+ 		  AUDIO_INTERFACE_CONFIG0);
+ 
++	dev_dbg(hdmi->dev, "audio: %u channels, format %u, status 0x%02x, mode %s\n",
++		hparms->channels, fmt->bit_fmt, hparms->iec.status[0],
++		(conf0 & AUD_FORMAT_MSK) == AUD_HBR ? "HBR" : "ASP");
++
+ 	/* Enable audio FIFO auto clear when overflow */
+ 	hdmi_modb(hdmi, AUD_FIFO_INIT_ON_OVF_EN, AUD_FIFO_INIT_ON_OVF_MSK,
+ 		  AUDIO_INTERFACE_CONFIG0);
+@@ -714,10 +726,30 @@ EXPORT_SYMBOL_GPL(dw_hdmi_qp_set_channel_status);
+ static void hdmi_set_clk_regenerator(struct dw_hdmi_qp *hdmi,
+ 	unsigned long pixel_clk, unsigned int sample_rate)
+ {
++	struct dw_hdmi_link_config *link_cfg = NULL;
+ 	unsigned int n = 0, cts = 0;
++	u64 cts_value;
+ 
+ 	n = hdmi_find_n(hdmi, pixel_clk, sample_rate);
+ 
++	if (hdmi->plat_data->get_link_cfg)
++		link_cfg = hdmi->plat_data->get_link_cfg(hdmi->plat_data->phy_data);
++
++	/*
++	 * Program CTS from the HDMI formula for TMDS links. Automatic CTS
++	 * measurement can leave strict sinks repeatedly relocking audio.
++	 */
++	if ((int)n > 0 && sample_rate && pixel_clk &&
++	    !(link_cfg && link_cfg->frl_mode)) {
++		cts_value = div_u64((u64)pixel_clk * n, 128 * sample_rate);
++		if (cts_value && cts_value <= 0xfffff)
++			cts = cts_value;
++	}
++
++	if (n != hdmi->audio_n || cts != hdmi->audio_cts)
++		dev_info(hdmi->dev, "audio ACR: tmds %lu Hz, fs %u Hz, N %u, CTS %u%s\n",
++			 pixel_clk, sample_rate, n, cts, cts ? "" : " (auto)");
++
+ 	hdmi->audio_n = n;
+ 	hdmi->audio_cts = cts;
+ 	hdmi_set_cts_n(hdmi, cts, hdmi->audio_enable ? n : 0);
+@@ -874,13 +906,55 @@ static void dw_hdmi_i2s_audio_disable(struct dw_hdmi_qp *hdmi)
+ 		  AUDPKT_CONTROL0);
+ }
+ 
++static void dw_hdmi_qp_audmon_work(struct work_struct *p_work)
++{
++	struct dw_hdmi_qp *hdmi =
++		container_of(to_delayed_work(p_work), struct dw_hdmi_qp, audmon_work);
++	unsigned int val;
++
++	if (!hdmi->dclk_en || !hdmi->audio_enable)
++		return;
++
++	val = hdmi_readl(hdmi, AUDIO_INTERFACE_STATUS0);
++	if (!hdmi->audmon_samples) {
++		hdmi->audmon_last = val;
++		hdmi->audmon_min = val;
++		hdmi->audmon_max = val;
++	}
++	if (val != hdmi->audmon_last) {
++		hdmi->audmon_changes++;
++		hdmi->audmon_last = val;
++	}
++	if (val < hdmi->audmon_min)
++		hdmi->audmon_min = val;
++	if (val > hdmi->audmon_max)
++		hdmi->audmon_max = val;
++	hdmi->audmon_samples++;
++
++	if (hdmi->audmon_samples >= 300) {
++		dev_info(hdmi->dev,
++			 "audio mon: status 0x%08x min 0x%08x max 0x%08x changes %u N %u CTS %u\n",
++			 val, hdmi->audmon_min, hdmi->audmon_max,
++			 hdmi->audmon_changes, hdmi->audio_n, hdmi->audio_cts);
++		hdmi->audmon_samples = 0;
++		hdmi->audmon_changes = 0;
++	}
++
++	queue_delayed_work(hdmi->workqueue, &hdmi->audmon_work,
++			   msecs_to_jiffies(200));
++}
++
+ void dw_hdmi_qp_audio_enable(struct dw_hdmi_qp *hdmi)
+ {
+ 	mutex_lock(&hdmi->audio_mutex);
+ 	if (hdmi->dclk_en) {
+ 		hdmi->audio_enable = true;
++		hdmi->audmon_samples = 0;
++		hdmi->audmon_changes = 0;
+ 		if (hdmi->enable_audio)
+ 			hdmi->enable_audio(hdmi);
++		queue_delayed_work(hdmi->workqueue, &hdmi->audmon_work,
++				   msecs_to_jiffies(200));
+ 	}
+ 	mutex_unlock(&hdmi->audio_mutex);
+ }
+@@ -890,6 +964,7 @@ void dw_hdmi_qp_audio_disable(struct dw_hdmi_qp *hdmi)
+ {
+ 	mutex_lock(&hdmi->audio_mutex);
+ 	if (hdmi->dclk_en) {
++		cancel_delayed_work(&hdmi->audmon_work);
+ 		hdmi->audio_enable = false;
+ 		if (hdmi->disable_audio)
+ 			hdmi->disable_audio(hdmi);
+@@ -4484,6 +4559,7 @@ static struct dw_hdmi_qp *dw_hdmi_qp_probe(struct platform_device *pdev,
+ 
+ 	hdmi->workqueue = create_workqueue("dw_hdmi_flt_queue");
+ 	INIT_WORK(&hdmi->flt_work, dw_hdmi_qp_flt_work);
++	INIT_DELAYED_WORK(&hdmi->audmon_work, dw_hdmi_qp_audmon_work);
+ 
+ 	return hdmi;
+ 
+@@ -4507,6 +4583,7 @@ static struct dw_hdmi_qp *dw_hdmi_qp_probe(struct platform_device *pdev,
+ static void dw_hdmi_qp_remove(struct dw_hdmi_qp *hdmi)
+ {
+ 	cancel_work_sync(&hdmi->flt_work);
++	cancel_delayed_work_sync(&hdmi->audmon_work);
+ 	flush_workqueue(hdmi->workqueue);
+ 	destroy_workqueue(hdmi->workqueue);
+ 
+diff --git a/sound/core/pcm_drm_eld.c b/sound/core/pcm_drm_eld.c
+index 4b5faae5d..e28b87a31 100644
+--- a/sound/core/pcm_drm_eld.c
++++ b/sound/core/pcm_drm_eld.c
+@@ -5,6 +5,7 @@
+ #include <linux/export.h>
+ #include <drm/drm_edid.h>
+ #include <sound/pcm.h>
++#include <sound/pcm_params.h>
+ #include <sound/pcm_drm_eld.h>
+ 
+ static const unsigned int eld_rates[] = {
+@@ -22,6 +23,27 @@ static unsigned int sad_max_channels(const u8 *sad)
+ 	return 1 + (sad[0] & 7);
+ }
+ 
++/*
++ * A compressed IEC 61937 stream (IEC958_SUBFRAME) is not a speaker layout:
++ * "channels" is the carrier layout (MLP/TrueHD needs 8) and the rate is the
++ * IEC carrier rate. The EDID's SAD speaker allocations describe DECODED audio
++ * and must not constrain passthrough. With an empty/stereo ELD the generic
++ * constraint refused a 7.1 TrueHD stream ("Asked for 8 channels, got 2") even
++ * though the sink decoded it once the cap was removed.
++ */
++static bool params_is_iec958(const struct snd_pcm_hw_params *params)
++{
++	const struct snd_mask *f =
++		hw_param_mask_c(params, SNDRV_PCM_HW_PARAM_FORMAT);
++	unsigned int i;
++
++	for (i = 0; i <= SNDRV_PCM_FORMAT_LAST; i++)
++		if (snd_mask_test(f, i) &&
++		    i != SNDRV_PCM_FORMAT_IEC958_SUBFRAME_LE)
++			return false;
++	return snd_mask_test(f, SNDRV_PCM_FORMAT_IEC958_SUBFRAME_LE);
++}
++
+ static int eld_limit_rates(struct snd_pcm_hw_params *params,
+ 			   struct snd_pcm_hw_rule *rule)
+ {
+@@ -30,6 +52,9 @@ static int eld_limit_rates(struct snd_pcm_hw_params *params,
+ 	unsigned int rate_mask = 7, i;
+ 	const u8 *sad, *eld = rule->private;
+ 
++	if (params_is_iec958(params))
++		return 0;
++
+ 	sad = drm_eld_sad(eld);
+ 	if (sad) {
+ 		c = hw_param_interval_c(params, SNDRV_PCM_HW_PARAM_CHANNELS);
+@@ -59,6 +84,9 @@ static int eld_limit_channels(struct snd_pcm_hw_params *params,
+ 	unsigned int i;
+ 	const u8 *sad, *eld = rule->private;
+ 
++	if (params_is_iec958(params))
++		return 0;
++
+ 	sad = drm_eld_sad(eld);
+ 	if (sad) {
+ 		unsigned int rate_mask = 0;
+@@ -83,13 +111,15 @@ int snd_pcm_hw_constraint_eld(struct snd_pcm_runtime *runtime, void *eld)
+ 
+ 	ret = snd_pcm_hw_rule_add(runtime, 0, SNDRV_PCM_HW_PARAM_RATE,
+ 				  eld_limit_rates, eld,
+-				  SNDRV_PCM_HW_PARAM_CHANNELS, -1);
++				  SNDRV_PCM_HW_PARAM_CHANNELS,
++				  SNDRV_PCM_HW_PARAM_FORMAT, -1);
+ 	if (ret < 0)
+ 		return ret;
+ 
+ 	ret = snd_pcm_hw_rule_add(runtime, 0, SNDRV_PCM_HW_PARAM_CHANNELS,
+ 				  eld_limit_channels, eld,
+-				  SNDRV_PCM_HW_PARAM_RATE, -1);
++				  SNDRV_PCM_HW_PARAM_RATE,
++				  SNDRV_PCM_HW_PARAM_FORMAT, -1);
+ 
+ 	return ret;
+ }
