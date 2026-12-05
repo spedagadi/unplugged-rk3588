@@ -145,7 +145,8 @@ sudo find "$MNT/home/pi/.unplugged/run" -mindepth 1 -delete 2>/dev/null || true
 # blanket rule: nmcli for Wi-Fi, one systemctl restart for a restore, and the
 # diagnostics reads. Validated here so a typo cannot lock the shell out.
 echo "installing the sudo policy"
-sudo install -m 440 "$HERE/020-unplugged.sudoers" "$MNT/etc/sudoers.d/020-unplugged"
+sudo install -m 440 "$HERE/../../rk3588/image/020-unplugged.sudoers" \
+    "$MNT/etc/sudoers.d/020-unplugged"
 sudo visudo -c -f "$MNT/etc/sudoers.d/020-unplugged" || {
     echo "sudoers rule does not parse" >&2; exit 1; }
 
