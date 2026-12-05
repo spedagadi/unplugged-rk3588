@@ -12,4 +12,4 @@ RK3588 board profile for the Unplugged image.
 - `build-kernel.sh`, `assemble-image.sh` — board stages.
 - `build-image.sh` — runs the full pipeline into a new work directory.
 
-Build instructions and verification: [docs/boards/rock5itx.md](../../docs/boards/rock5itx.md).
+Build instructions and verification: [docs/boards/rock5itx.md](../../../docs/boards/rock5itx.md).

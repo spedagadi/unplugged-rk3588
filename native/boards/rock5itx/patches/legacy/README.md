@@ -2,7 +2,7 @@
 
 - `rock5itx-kernel.patch` — the original combined board + SoC port. It is
   superseded by
-  [native/rk3588/patches/common/0001-hdmirx-hdr-capture.patch](../../../rk3588/patches/common/0001-hdmirx-hdr-capture.patch)
+  [native/rk3588/patches/common/0001-hdmirx-hdr-capture.patch](../../../../rk3588/patches/common/0001-hdmirx-hdr-capture.patch)
   and [../0001-rock5itx-dts.patch](../0001-rock5itx-dts.patch). The split was
   verified byte-for-byte against the pinned Radxa commit.
 - `hdmirx-colorimetry.patch` — obsolete. The pinned Radxa commit

@@ -57,17 +57,17 @@ Paths as reorganised into board profiles:
 |---|---|
 | [native/rk3588/](../../native/rk3588/) | Shared RK3588 stages and image files |
 | [common kernel patches](../../native/rk3588/patches/common/) | Receiver HDR capture, counters, UVC and uapi changes every RK3588 board applies |
-| [native/boards/rock5itx/](../boards/rock5itx/) | ROCK 5 ITX board profile |
-| [board.conf](../boards/rock5itx/board.conf) | Pins, geometry, cmdline, release stamp |
-| [kernel.config](../boards/rock5itx/kernel.config) | Kernel configuration used by the source build |
-| [0001-rock5itx-dts.patch](../boards/rock5itx/patches/0001-rock5itx-dts.patch) | Board device tree (including the fan control) |
-| [build-kernel.sh](../boards/rock5itx/build-kernel.sh) | Pinned Radxa kernel, DTB, modules and Realtek driver source build |
-| [build-image.sh](../boards/rock5itx/build-image.sh) | Full pipeline orchestrator |
+| [native/boards/rock5itx/](../../native/boards/rock5itx/) | ROCK 5 ITX board profile |
+| [board.conf](../../native/boards/rock5itx/board.conf) | Pins, geometry, cmdline, release stamp |
+| [kernel.config](../../native/boards/rock5itx/kernel.config) | Kernel configuration used by the source build |
+| [0001-rock5itx-dts.patch](../../native/boards/rock5itx/patches/0001-rock5itx-dts.patch) | Board device tree (including the fan control) |
+| [build-kernel.sh](../../native/boards/rock5itx/build-kernel.sh) | Pinned Radxa kernel, DTB, modules and Realtek driver source build |
+| [build-image.sh](../../native/boards/rock5itx/build-image.sh) | Full pipeline orchestrator |
 | [prepare-sysroot.sh](../../native/rk3588/prepare-sysroot.sh) | Clean build sysroot from the vendor rootfs and pinned Ubuntu packages |
 | [ubuntu-build-packages.lock](../../native/rk3588/ubuntu-build-packages.lock) | Package paths and SHA-256 hashes |
 | [build-sdk.sh](../../native/rk3588/build-sdk.sh) | Cross-build FFmpeg, libplacebo, renderer, mpv and shell |
-| [assemble-image.sh](../boards/rock5itx/assemble-image.sh) | Assemble and check the 7 GiB Radxa image |
-| [asound.conf](../boards/rock5itx/asound.conf) | Radxa HDMI audio device configuration |
+| [assemble-image.sh](../../native/boards/rock5itx/assemble-image.sh) | Assemble and check the 7 GiB Radxa image |
+| [asound.conf](../../native/boards/rock5itx/asound.conf) | Radxa HDMI audio device configuration |
 | [version.txt](../../native/shell/version.txt) | Application version installed by the assembler; currently `1.0.0` |
 | [release_pub.pem](../../native/shell/release_pub.pem) | Public update verification key |
 | [capture_signal.h](../../native/shell/capture_signal.h) | HDMI input classification; currently heuristic for Dolby Vision |
@@ -230,7 +230,7 @@ the fan cooling device was never updated (`cur_state` stayed at 4, `pwm1` at
 path was not in use either.
 
 The fix is in the board device tree patch
-([0001-rock5itx-dts.patch](../boards/rock5itx/patches/0001-rock5itx-dts.patch)),
+([0001-rock5itx-dts.patch](../../native/boards/rock5itx/patches/0001-rock5itx-dts.patch)),
 applied to the `fan0` node:
 
 - `rockchip,temp-trips = <45000 1, 52000 2, 58000 3, 64000 4>` — the system
