@@ -1,0 +1,829 @@
+diff --git a/arch/arm64/boot/dts/rockchip/rk3588-rock-5-itx.dts b/arch/arm64/boot/dts/rockchip/rk3588-rock-5-itx.dts
+index a95d4618b..f2e9118c1 100644
+--- a/arch/arm64/boot/dts/rockchip/rk3588-rock-5-itx.dts
++++ b/arch/arm64/boot/dts/rockchip/rk3588-rock-5-itx.dts
+@@ -44,8 +44,25 @@ maskrom-key {
+ 	fan0: pwm-fan {
+ 		compatible = "pwm-fan";
+ 		#cooling-cells = <2>;
+-		cooling-levels = <0 64 128 192 255>;
+-		pwms = <&pwm14 0 10000 0>;
++		/*
++		 * 4-wire fans pull their PWM input high when the line is not
++		 * driven, which means full speed. Keep a floor so level 0 still
++		 * toggles the pin instead of disabling the PWM channel.
++		 */
++		cooling-levels = <32 64 128 192 255>;
++		/* 20 kHz: the 25 kHz-class signal 4-wire fans expect. */
++		pwms = <&pwm14 0 50000 0>;
++		/*
++		 * The power allocator governor ignores pwm-fan (it is not a
++		 * power actor), so drive the fan from the Rockchip system
++		 * monitor's temperature table, as Rockchip's EVB DTS does.
++		 */
++		rockchip,temp-trips = <
++			45000	1
++			52000	2
++			58000	3
++			64000	4
++		>;
+ 	};
+ 
+ 	vcc12v_dcin: vcc12v-dcin {
+@@ -257,11 +274,12 @@ reserved-memory {
+ 		#size-cells = <2>;
+ 		ranges;
+ 
+-		/* Reserve 256MB memory for hdmirx-controller@fdee0000 */
++		/* Reserve memory for HDMI capture and the renderer. */
+ 		cma {
+ 			compatible = "shared-dma-pool";
+ 			reusable;
+-			reg = <0x0 (256 * 0x100000) 0x0 (256 * 0x100000)>;
++			size = <0x0 0x40000000>;
++			alloc-ranges = <0x0 0x10000000 0x0 0xf0000000>;
+ 			linux,cma-default;
+ 		};
+ 	};
+@@ -324,11 +342,23 @@ &cpu_b2 {
+ };
+ 
+ &gpu {
++	status = "disabled";
++};
++
++&gpu_mali {
+ 	mali-supply = <&vdd_gpu_s0>;
+ 	mem-supply = <&vdd_gpu_mem_s0>;
+ 	status = "okay";
+ };
+ 
++&soc_thermal {
++	cooling-maps {
++		map3 {
++			cooling-device = <&gpu_mali THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
++		};
++	};
++};
++
+ &rknpu {
+ 	rknpu-supply = <&vdd_npu_s0>;
+ 	mem-supply = <&vdd_npu_mem_s0>;
+@@ -648,6 +678,7 @@ &hdmi1_sound {
+ /* Should work with at least 128MB cma reserved above. */
+ &hdmirx_ctrler {
+ 	status = "okay";
++	hdr-support;
+ 
+ 	/* Effective level used to trigger HPD: 0-low, 1-high */
+ 	hpd-trigger-level = <1>;
+@@ -1009,20 +1040,6 @@ &threshold {
+ 
+ &soc_thermal {
+ 	sustainable-power = <5000>; /* milliwatts */
+-	cooling-maps {
+-		map4 {
+-			trip = <&target>;
+-			cooling-device =
+-				<&fan0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+-			contribution = <8192>;
+-		};
+-		map5 {
+-			trip = <&threshold>;
+-			cooling-device =
+-				<&fan0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+-			contribution = <8192>;
+-		};
+-	};
+ };
+ 
+ &i2c6 {
+diff --git a/drivers/media/platform/rockchip/hdmirx/rk_hdmirx.c b/drivers/media/platform/rockchip/hdmirx/rk_hdmirx.c
+index d3c54ba16..92da982fd 100644
+--- a/drivers/media/platform/rockchip/hdmirx/rk_hdmirx.c
++++ b/drivers/media/platform/rockchip/hdmirx/rk_hdmirx.c
+@@ -5,6 +5,7 @@
+  * Author: Dingxian Wen <shawn.wen@rock-chips.com>
+  */
+ 
++#include <drm/drm_mode.h>
+ #include <linux/clk.h>
+ #include <linux/cpufreq.h>
+ #include <linux/debugfs.h>
+@@ -14,6 +15,7 @@
+ #include <linux/extcon-provider.h>
+ #include <linux/fs.h>
+ #include <linux/gpio/consumer.h>
++#include <linux/hdmi.h>
+ #include <linux/interrupt.h>
+ #include <linux/irq.h>
+ #include <linux/math64.h>
+@@ -74,6 +76,9 @@ MODULE_PARM_DESC(low_latency, "low_latency en(0-1)");
+ #define INIT_FIFO_STATE			64
+ #define RK_IRQ_HDMIRX_HDMI		210
+ #define FILTER_FRAME_CNT		6
++#define HDMIRX_DMA_ERROR_INTS	(LAST_FRAME_AXI_UNFINISH_INT_EN | \
++				 FIFO_OVERFLOW_INT_EN | FIFO_UNDERFLOW_INT_EN | \
++				 HDMIRX_AXI_ERROR_INT_EN)
+ #define CPU_LIMIT_FREQ_KHZ		1200000
+ #define WAIT_PHY_REG_TIME		50
+ #define WAIT_TIMER_LOCK_TIME		50
+@@ -141,6 +146,7 @@ enum hdmirx_edid_version {
+ 	HDMIRX_EDID_USER = 0,
+ 	HDMIRX_EDID_340M = 1,
+ 	HDMIRX_EDID_600M = 2,
++	HDMIRX_EDID_HDR = 3,
+ };
+ 
+ struct hdmirx_reg_table {
+@@ -187,6 +193,10 @@ struct hdmirx_stream {
+ 	u32 frame_idx;
+ 	u32 line_flag_int_cnt;
+ 	u32 irq_stat;
++	u64 capture_epoch;
++	atomic64_t capture_frames;
++	atomic64_t capture_starved;
++	atomic64_t capture_dma_errors;
+ };
+ 
+ struct hdmirx_fence {
+@@ -256,6 +266,7 @@ struct rk_hdmirx_dev {
+ 	bool cec_enable;
+ 	bool hpd_on;
+ 	bool force_off;
++	bool hdr_support;
+ 	u8 hdcp_enable;
+ 	u32 num_clks;
+ 	u32 edid_blocks_written;
+@@ -265,6 +276,7 @@ struct rk_hdmirx_dev {
+ 	u32 cur_color_range;
+ 	u32 cur_color_space;
+ 	u32 color_depth;
++	u32 eotf;
+ 	u32 cpu_freq_khz;
+ 	u32 bound_cpu;
+ 	u32 phy_cpuid;
+@@ -369,9 +381,46 @@ static u8 edid_init_data_600M[] = {
+ 	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x65,
+ };
+ 
+-static char *hdmirx_color_space[8] = {
++static u8 edid_init_data_hdr[] = {
++	0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00,
++	0x24, 0xD0, 0x88, 0x35, 0x01, 0x00, 0x00, 0x00,
++	0x2D, 0x20, 0x01, 0x03, 0x80, 0x78, 0x44, 0x78,
++	0x0A, 0xCF, 0x74, 0xA3, 0x57, 0x4C, 0xB0, 0x23,
++	0x09, 0x48, 0x4C, 0x21, 0x08, 0x00, 0x61, 0x40,
++	0x01, 0x01, 0x81, 0x00, 0x95, 0x00, 0xA9, 0xC0,
++	0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x08, 0xE8,
++	0x00, 0x30, 0xF2, 0x70, 0x5A, 0x80, 0xB0, 0x58,
++	0x8A, 0x00, 0xC4, 0x8E, 0x21, 0x00, 0x00, 0x1E,
++	0x02, 0x3A, 0x80, 0x18, 0x71, 0x38, 0x2D, 0x40,
++	0x58, 0x2C, 0x45, 0x00, 0xB9, 0xA8, 0x42, 0x00,
++	0x00, 0x1E, 0x00, 0x00, 0x00, 0xFC, 0x00, 0x49,
++	0x46, 0x50, 0x20, 0x44, 0x69, 0x73, 0x70, 0x6C,
++	0x61, 0x79, 0x0A, 0x20, 0x00, 0x00, 0x00, 0xFD,
++	0x00, 0x3B, 0x46, 0x1F, 0x8C, 0x3C, 0x00, 0x0A,
++	0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x01, 0xDD,
++
++	0x02, 0x03, 0x44, 0xF2, 0x51, 0x07, 0x16, 0x14,
++	0x05, 0x01, 0x03, 0x12, 0x13, 0x84, 0x22, 0x1F,
++	0x90, 0x5D, 0x5E, 0x5F, 0x60, 0x61, 0x23, 0x09,
++	0x07, 0x07, 0x83, 0x01, 0x00, 0x00, 0x6D, 0x03,
++	0x0C, 0x00, 0x10, 0x00, 0x18, 0x44, 0x20, 0x00,
++	0x60, 0x03, 0x02, 0x01, 0x67, 0xD8, 0x5D, 0xC4,
++	0x01, 0x78, 0xC0, 0x00, 0xE3, 0x05, 0xE3, 0x01,
++	0xE4, 0x0F, 0x00, 0x80, 0x01, 0xE2, 0x00, 0xCB,
++	0xE3, 0x06, 0x0D, 0x01, 0x08, 0xE8, 0x00, 0x30,
++	0xF2, 0x70, 0x5A, 0x80, 0xB0, 0x58, 0x8A, 0x00,
++	0xC4, 0x8E, 0x21, 0x00, 0x00, 0x1E, 0x02, 0x3A,
++	0x80, 0x18, 0x71, 0x38, 0x2D, 0x40, 0x58, 0x2C,
++	0x45, 0x00, 0xB9, 0xA8, 0x42, 0x00, 0x00, 0x9E,
++	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xC9,
++};
++
++static const char * const hdmirx_color_space[] = {
+ 	"xvYCC601", "xvYCC709", "sYCC601", "Adobe_YCC601",
+-	"Adobe_RGB", "BT2020_YcCbcCrc", "BT2020_RGB_OR_YCbCr"
++	"Adobe_RGB", "BT2020_YcCbcCrc", "BT2020_RGB_OR_YCbCr",
++	"Reserved", "Unspecified", "BT601", "BT709"
+ };
+ 
+ static const struct v4l2_dv_timings_cap hdmirx_timings_cap = {
+@@ -403,6 +452,16 @@ static const struct hdmirx_output_fmt g_out_fmts[] = {
+ 		.cplanes = 2,
+ 		.mplanes = 1,
+ 		.bpp = { 8, 16 },
++	}, {
++		.fourcc = V4L2_PIX_FMT_NV20,
++		.cplanes = 2,
++		.mplanes = 1,
++		.bpp = { 10, 20 },
++	},  {
++		.fourcc = V4L2_PIX_FMT_NV15,
++		.cplanes = 2,
++		.mplanes = 1,
++		.bpp = { 10, 20 },
+ 	}, {
+ 		.fourcc = V4L2_PIX_FMT_NV12,
+ 		.cplanes = 2,
+@@ -679,11 +738,16 @@ static int hdmirx_s_dv_timings(struct file *file, void *_fh,
+ 
+ static void hdmirx_get_colordepth(struct rk_hdmirx_dev *hdmirx_dev)
+ {
+-	u32 val, color_depth_reg;
++	u32 val, color_depth_reg, eotf, fmt;
+ 	struct v4l2_device *v4l2_dev = &hdmirx_dev->v4l2_dev;
+ 
+ 	val = hdmirx_readl(hdmirx_dev, DMA_STATUS11);
+ 	color_depth_reg = (val & HDMIRX_COLOR_DEPTH_MASK) >> 3;
++	hdmirx_readl(hdmirx_dev, PKTDEC_DRMIF_PH2_1);
++	val = hdmirx_readl(hdmirx_dev, PKTDEC_DRMIF_PB3_0);
++	eotf = (val >> 8) & 0xff;
++	val = hdmirx_readl(hdmirx_dev, DMA_STATUS11);
++	fmt = val & HDMIRX_FORMAT_MASK;
+ 
+ 	switch (color_depth_reg) {
+ 	case 0x4:
+@@ -703,6 +767,8 @@ static void hdmirx_get_colordepth(struct rk_hdmirx_dev *hdmirx_dev)
+ 		hdmirx_dev->color_depth = 24;
+ 		break;
+ 	}
++	if (hdmirx_dev->color_depth == 24 && fmt == HDMIRX_YUV422 && eotf == 0x02)
++		hdmirx_dev->color_depth = 30;
+ 
+ 	v4l2_dbg(1, debug, v4l2_dev, "%s: color_depth: %d, reg_val:%d\n",
+ 			__func__, hdmirx_dev->color_depth, color_depth_reg);
+@@ -723,13 +789,20 @@ static void hdmirx_get_pix_fmt(struct rk_hdmirx_dev *hdmirx_dev)
+ 		hdmirx_dev->cur_fmt_fourcc = V4L2_PIX_FMT_BGR24;
+ 		break;
+ 	case HDMIRX_YUV422:
+-		hdmirx_dev->cur_fmt_fourcc = V4L2_PIX_FMT_NV16;
++		if (hdmirx_dev->color_depth == 30)
++			hdmirx_dev->cur_fmt_fourcc = V4L2_PIX_FMT_NV20;
++		else
++			hdmirx_dev->cur_fmt_fourcc = V4L2_PIX_FMT_NV16;
++
+ 		break;
+ 	case HDMIRX_YUV444:
+ 		hdmirx_dev->cur_fmt_fourcc = V4L2_PIX_FMT_NV24;
+ 		break;
+ 	case HDMIRX_YUV420:
+-		hdmirx_dev->cur_fmt_fourcc = V4L2_PIX_FMT_NV12;
++		if (hdmirx_dev->color_depth == 30)
++			hdmirx_dev->cur_fmt_fourcc = V4L2_PIX_FMT_NV15;
++		else
++			hdmirx_dev->cur_fmt_fourcc = V4L2_PIX_FMT_NV12;
+ 		break;
+ 
+ 	default:
+@@ -780,7 +853,20 @@ static void hdmirx_get_color_space(struct rk_hdmirx_dev *hdmirx_dev)
+ 	 */
+ 	hdmirx_readl(hdmirx_dev, PKTDEC_AVIIF_PH2_1);
+ 	val = hdmirx_readl(hdmirx_dev, PKTDEC_AVIIF_PB3_0);
+-	hdmirx_dev->cur_color_space = (val & EXTEND_COLORIMETRY) >> 28;
++	switch ((val & AVI_COLORIMETRY) >> 22) {
++	case 1:
++		hdmirx_dev->cur_color_space = HDMIRX_BT601;
++		break;
++	case 2:
++		hdmirx_dev->cur_color_space = HDMIRX_BT709;
++		break;
++	case 3:
++		hdmirx_dev->cur_color_space = (val & EXTEND_COLORIMETRY) >> 28;
++		break;
++	default:
++		hdmirx_dev->cur_color_space = HDMIRX_COLOR_UNSPECIFIED;
++		break;
++	}
+ 
+ 	v4l2_dbg(2, debug, v4l2_dev, "%s: video standard: %s\n", __func__,
+ 		 hdmirx_color_space[hdmirx_dev->cur_color_space]);
+@@ -824,6 +910,7 @@ static void hdmirx_get_timings(struct rk_hdmirx_dev *hdmirx_dev,
+ 	u32 hact, vact, htotal, vtotal, fps;
+ 	u32 hfp, hs, hbp, vfp, vs, vbp;
+ 	u32 val;
++	int numerator = 8, denominator;
+ 
+ 	if (from_dma) {
+ 		hfp = 0;
+@@ -859,10 +946,17 @@ static void hdmirx_get_timings(struct rk_hdmirx_dev *hdmirx_dev,
+ 	}
+ 
+ 	if (hdmirx_dev->pix_fmt == HDMIRX_YUV420) {
+-		htotal *= 2;
+-		hfp *= 2;
+-		hbp *= 2;
+-		hs *= 2;
++		if (hdmirx_dev->color_depth == 36)
++			denominator = 12;
++		else if (hdmirx_dev->color_depth == 30)
++			denominator = 10;
++		else
++			denominator = 8;
++		htotal = htotal * 2 * numerator / denominator;
++		hfp = hfp * 2 * numerator / denominator;
++		hbp = hbp * 2 * numerator / denominator;
++		hs = hs * 2 * numerator / denominator;
++		bt->pixelclock = bt->pixelclock * numerator / denominator;
+ 		if (!from_dma)
+ 			hact *= 2;
+ 	}
+@@ -872,7 +966,7 @@ static void hdmirx_get_timings(struct rk_hdmirx_dev *hdmirx_dev,
+ 		vfp = vtotal - vact - vs - vbp;
+ 	}
+ 
+-	if (!from_dma)
++	if (!from_dma && hdmirx_dev->pix_fmt == HDMIRX_YUV420)
+ 		hact = (hact * 24) / hdmirx_dev->color_depth;
+ 
+ 	fps = (bt->pixelclock + (htotal * vtotal) / 2) / (htotal * vtotal);
+@@ -940,6 +1034,7 @@ static int hdmirx_get_detected_timings(struct rk_hdmirx_dev *hdmirx_dev,
+ 
+ 	val = hdmirx_readl(hdmirx_dev, DMA_STATUS11);
+ 	field_type = (val & HDMIRX_TYPE_MASK) >> 7;
++	hdmirx_get_colordepth(hdmirx_dev);
+ 	hdmirx_get_pix_fmt(hdmirx_dev);
+ 	hdmirx_get_color_range(hdmirx_dev);
+ 	hdmirx_get_color_space(hdmirx_dev);
+@@ -948,7 +1043,6 @@ static int hdmirx_get_detected_timings(struct rk_hdmirx_dev *hdmirx_dev,
+ 	hdmirx_readl(hdmirx_dev, PKTDEC_AVIIF_PH2_1);
+ 	val = hdmirx_readl(hdmirx_dev, PKTDEC_AVIIF_PB7_4);
+ 	hdmirx_dev->cur_vic =  val & VIC_VAL_MASK;
+-	hdmirx_get_colordepth(hdmirx_dev);
+ 	color_depth = hdmirx_dev->color_depth;
+ 	deframer_st = hdmirx_readl(hdmirx_dev, DEFRAMER_STATUS);
+ 	hdmirx_dev->is_dvi_mode = deframer_st & OPMODE_STS_MASK ? false : true;
+@@ -1054,6 +1148,37 @@ static int hdmirx_query_dv_timings(struct file *file, void *_fh,
+ 	return 0;
+ }
+ 
++static int hdmirx_get_hdr_matedata(struct rk_hdmirx_dev *hdmirx_dev,
++			    struct hdr_metadata_infoframe *hdmi_metadata)
++{
++	u32 val;
++	int i;
++
++	val = hdmirx_readl(hdmirx_dev, PKTDEC_DRMIF_PH2_1);
++	if (!val)
++		return -EINVAL;
++
++	val = hdmirx_readl(hdmirx_dev, PKTDEC_DRMIF_PB3_0);
++	hdmi_metadata->eotf = (val >> 8) & 0xff;
++	hdmi_metadata->metadata_type = (val >> 16) & 0xff;
++	for (i = 0; i < 3; i++) {
++		val = hdmirx_readl(hdmirx_dev, PKTDEC_DRMIF_PB7_4 + i * 4);
++		hdmi_metadata->display_primaries[i].x = val & 0xffff;
++		hdmi_metadata->display_primaries[i].y = (val >> 16) & 0xffff;
++	}
++	val = hdmirx_readl(hdmirx_dev, PKTDEC_DRMIF_PB19_16);
++	hdmi_metadata->white_point.x = val & 0xffff;
++	hdmi_metadata->white_point.y = (val >> 16) & 0xffff;
++	val = hdmirx_readl(hdmirx_dev, PKTDEC_DRMIF_PB23_20);
++	hdmi_metadata->max_display_mastering_luminance = val & 0xffff;
++	hdmi_metadata->min_display_mastering_luminance = (val >> 16) & 0xffff;
++	val = hdmirx_readl(hdmirx_dev, PKTDEC_DRMIF_PB27_24);
++	hdmi_metadata->max_cll = val & 0xffff;
++	hdmi_metadata->max_fall = (val >> 16) & 0xffff;
++
++	return 0;
++}
++
+ static void hdmirx_cec_state_reconfiguration(struct rk_hdmirx_dev *hdmirx_dev, bool en)
+ {
+ 	unsigned int irqs;
+@@ -1570,9 +1695,13 @@ static void hdmirx_set_ddr_store_fmt(struct rk_hdmirx_dev *hdmirx_dev)
+ 		break;
+ 	case HDMIRX_YUV422:
+ 		store_fmt = STORE_YUV422_8BIT;
++		if (hdmirx_dev->color_depth == 30)
++			store_fmt = STORE_YUV422_10BIT;
+ 		break;
+ 	case HDMIRX_YUV420:
+ 		store_fmt = STORE_YUV420_8BIT;
++		if (hdmirx_dev->color_depth == 30)
++			store_fmt = STORE_YUV420_10BIT;
+ 		break;
+ 
+ 	default:
+@@ -1654,6 +1783,7 @@ static int hdmirx_wait_lock_and_get_timing(struct rk_hdmirx_dev *hdmirx_dev)
+ 
+ 	hdmirx_reset_dma(hdmirx_dev);
+ 	usleep_range(500*1000, 500*1010);
++	cancel_delayed_work(&hdmirx_dev->delayed_work_res_change);
+ 	hdmirx_format_change(hdmirx_dev);
+ 
+ 	return 0;
+@@ -1664,14 +1794,15 @@ static void hdmirx_dma_config(struct rk_hdmirx_dev *hdmirx_dev)
+ 	hdmirx_set_ddr_store_fmt(hdmirx_dev);
+ 
+ 	/* Note: uv_swap, rb can not swap, doc err*/
+-	if (hdmirx_dev->cur_fmt_fourcc != V4L2_PIX_FMT_NV16)
++	if (hdmirx_dev->cur_fmt_fourcc != V4L2_PIX_FMT_NV16 &&
++	    hdmirx_dev->cur_fmt_fourcc != V4L2_PIX_FMT_NV20)
+ 		hdmirx_update_bits(hdmirx_dev, DMA_CONFIG6, RB_SWAP_EN, RB_SWAP_EN);
+ 	else
+ 		hdmirx_update_bits(hdmirx_dev, DMA_CONFIG6, RB_SWAP_EN, 0);
+ 
+ 	hdmirx_update_bits(hdmirx_dev, DMA_CONFIG7,
+ 				LOCK_FRAME_NUM_MASK,
+-				LOCK_FRAME_NUM(2));
++				LOCK_FRAME_NUM(0));
+ 	hdmirx_update_bits(hdmirx_dev, DMA_CONFIG1,
+ 				UV_WID_MASK |
+ 				Y_WID_MASK |
+@@ -1679,6 +1810,7 @@ static void hdmirx_dma_config(struct rk_hdmirx_dev *hdmirx_dev)
+ 				UV_WID(1) |
+ 				Y_WID(2) |
+ 				ABANDON_EN);
++	hdmirx_writel(hdmirx_dev, DMA_CONFIG9, hdmirx_dev->cur_vic);
+ }
+ 
+ static void hdmirx_submodule_init(struct rk_hdmirx_dev *hdmirx_dev)
+@@ -1713,6 +1845,14 @@ static int fcc_xysubs(u32 fcc, u32 *xsubs, u32 *ysubs)
+ 		*xsubs = 2;
+ 		*ysubs = 1;
+ 		break;
++	case V4L2_PIX_FMT_NV20:
++		*xsubs = 2;
++		*ysubs = 1;
++		break;
++	case V4L2_PIX_FMT_NV15:
++		*xsubs = 2;
++		*ysubs = 2;
++		break;
+ 	case V4L2_PIX_FMT_NV12:
+ 		*xsubs = 2;
+ 		*ysubs = 2;
+@@ -1733,6 +1873,8 @@ static u32 hdmirx_align_bits_per_pixel(const struct hdmirx_output_fmt *fmt,
+ 		switch (fmt->fourcc) {
+ 		case V4L2_PIX_FMT_NV24:
+ 		case V4L2_PIX_FMT_NV16:
++		case V4L2_PIX_FMT_NV20:
++		case V4L2_PIX_FMT_NV15:
+ 		case V4L2_PIX_FMT_NV12:
+ 		case V4L2_PIX_FMT_BGR24:
+ 			bpp = fmt->bpp[plane_index];
+@@ -1772,8 +1914,14 @@ static void hdmirx_set_fmt(struct hdmirx_stream *stream,
+ 	const struct hdmirx_output_fmt *fmt;
+ 	unsigned int imagesize = 0, planes;
+ 	u32 xsubs = 1, ysubs = 1, i;
++	struct hdr_metadata_infoframe hdr = {};
++	bool hdr_present;
+ 
+ 	memset(&pixm->plane_fmt[0], 0, sizeof(struct v4l2_plane_pix_format));
++	pixm->xfer_func = V4L2_XFER_FUNC_DEFAULT;
++	hdr_present = !hdmirx_get_hdr_matedata(hdmirx_dev, &hdr);
++	if (hdr_present && hdr.eotf == HDMI_EOTF_SMPTE_ST2084)
++		pixm->xfer_func = V4L2_XFER_FUNC_SMPTE2084;
+ 	fmt = find_output_fmt(stream, pixm->pixelformat);
+ 	if (!fmt) {
+ 		fmt = &g_out_fmts[0];
+@@ -1816,6 +1964,15 @@ static void hdmirx_set_fmt(struct hdmirx_stream *stream,
+ 			pixm->colorspace = V4L2_COLORSPACE_SRGB;
+ 	} else {
+ 		switch (hdmirx_dev->cur_color_space) {
++		case HDMIRX_BT709:
++			if (hdr_present && hdr.eotf != HDMI_EOTF_TRADITIONAL_GAMMA_SDR &&
++			    hdr.eotf != HDMI_EOTF_SMPTE_ST2084) {
++				pixm->colorspace = V4L2_COLORSPACE_DEFAULT;
++			} else {
++				pixm->colorspace = V4L2_COLORSPACE_REC709;
++			}
++			pixm->ycbcr_enc = V4L2_YCBCR_ENC_709;
++			break;
+ 		case HDMIRX_XVYCC601:
+ 			pixm->colorspace = V4L2_COLORSPACE_DEFAULT;
+ 			pixm->ycbcr_enc = V4L2_YCBCR_ENC_XV601;
+@@ -2248,6 +2405,10 @@ static int hdmirx_start_streaming(struct vb2_queue *queue, unsigned int count)
+ 	touch_flag = (hdmirx_dev->phy_cpuid << 1) | 0x1;
+ 	sip_hdmirx_config(HDMIRX_AUTO_TOUCH_EN, 0, touch_flag, 100);
+ 	stream->frame_idx = 0;
++	stream->capture_epoch++;
++	atomic64_set(&stream->capture_frames, 0);
++	atomic64_set(&stream->capture_starved, 0);
++	atomic64_set(&stream->capture_dma_errors, 0);
+ 	stream->line_flag_int_cnt = 0;
+ 	stream->curr_buf = NULL;
+ 	stream->next_buf = NULL;
+@@ -2302,6 +2463,7 @@ static int hdmirx_start_streaming(struct vb2_queue *queue, unsigned int count)
+ 	sip_hdmirx_config(HDMIRX_INFO_NOTIFY, 0, DMA_CONFIG6, HDMIRX_DMA_EN);
+ 	hdmirx_writel(hdmirx_dev, DMA_CONFIG5, 0xffffffff);
+ 	hdmirx_writel(hdmirx_dev, CED_DYN_CONTROL, 0x1);
++	hdmirx_update_bits(hdmirx_dev, DMA_CONFIG6, HDMIRX_DMA_EN, HDMIRX_DMA_EN);
+ 	hdmirx_update_bits(hdmirx_dev, DMA_CONFIG4,
+ 			LINE_FLAG_INT_EN |
+ 			HDMIRX_DMA_IDLE_INT |
+@@ -2312,12 +2474,7 @@ static int hdmirx_start_streaming(struct vb2_queue *queue, unsigned int count)
+ 			HDMIRX_AXI_ERROR_INT_EN,
+ 			LINE_FLAG_INT_EN |
+ 			HDMIRX_DMA_IDLE_INT |
+-			HDMIRX_LOCK_DISABLE_INT |
+-			LAST_FRAME_AXI_UNFINISH_INT_EN |
+-			FIFO_OVERFLOW_INT_EN |
+-			FIFO_UNDERFLOW_INT_EN |
+-			HDMIRX_AXI_ERROR_INT_EN);
+-	hdmirx_update_bits(hdmirx_dev, DMA_CONFIG6, HDMIRX_DMA_EN, HDMIRX_DMA_EN);
++			HDMIRX_LOCK_DISABLE_INT);
+ 	v4l2_dbg(1, debug, v4l2_dev, "%s: enable dma", __func__);
+ 	mutex_unlock(&hdmirx_dev->stream_lock);
+ 
+@@ -2415,6 +2572,7 @@ static long hdmirx_ioctl_default(struct file *file, void *fh,
+ 	bool hpd;
+ 	enum mute_type type;
+ 	enum audio_stat stat;
++	struct hdr_metadata_infoframe hdmi_metadata = {};
+ 
+ 	if (!arg)
+ 		return -EINVAL;
+@@ -2461,7 +2619,11 @@ static long hdmirx_ioctl_default(struct file *file, void *fh,
+ 		hdmirx_get_color_space(hdmirx_dev);
+ 		*(int *)arg = hdmirx_dev->cur_color_space;
+ 		break;
+-
++	case RK_HDMIRX_CMD_GET_HDR_METADATA:
++		ret = hdmirx_get_hdr_matedata(hdmirx_dev, &hdmi_metadata);
++		if (!ret)
++			memcpy(arg, &hdmi_metadata, sizeof(hdmi_metadata));
++		break;
+ 	default:
+ 		ret = -EINVAL;
+ 	}
+@@ -2606,6 +2768,8 @@ static void process_signal_change(struct rk_hdmirx_dev *hdmirx_dev)
+ 	struct v4l2_device *v4l2_dev = &hdmirx_dev->v4l2_dev;
+ 
+ 	hdmirx_dev->get_timing = false;
++	if (hdmirx_dev->cec && hdmirx_dev->cec->adap)
++		hdmirx_cec_state_reconfiguration(hdmirx_dev, false);
+ 	sip_hdmirx_config(HDMIRX_INFO_NOTIFY, 0, DMA_CONFIG6, 0);
+ 	hdmirx_update_bits(hdmirx_dev, DMA_CONFIG6, HDMIRX_DMA_EN, 0);
+ 	hdmirx_update_bits(hdmirx_dev, DMA_CONFIG4,
+@@ -2756,6 +2920,7 @@ static void pkt_0_int_handler(struct rk_hdmirx_dev *hdmirx_dev,
+ 	if ((status & PKTDEC_AVIIF_CHG_IRQ)) {
+ 		hdmirx_get_color_range(hdmirx_dev);
+ 		hdmirx_get_color_space(hdmirx_dev);
++		hdmirx_get_colordepth(hdmirx_dev);
+ 		hdmirx_get_pix_fmt(hdmirx_dev);
+ 		if (hdmirx_dev->cur_fmt_fourcc != pre_fmt_fourcc ||
+ 		    hdmirx_dev->cur_color_range != pre_color_range ||
+@@ -3002,8 +3167,14 @@ static void line_flag_int_handler(struct rk_hdmirx_dev *hdmirx_dev, bool *handle
+ 	if (stream->line_flag_int_cnt <= FILTER_FRAME_CNT)
+ 		goto LINE_FLAG_OUT;
+ 
++	/* FIFO state is undefined during the frames already filtered above. */
++	if (stream->line_flag_int_cnt == FILTER_FRAME_CNT + 1)
++		hdmirx_update_bits(hdmirx_dev, DMA_CONFIG4,
++				  HDMIRX_DMA_ERROR_INTS, HDMIRX_DMA_ERROR_INTS);
++
+ 	if ((bt->interlaced != V4L2_DV_INTERLACED) ||
+ 			(stream->line_flag_int_cnt % 2 == 0)) {
++		atomic64_inc(&stream->capture_frames);
+ 		spin_lock_irqsave(&hdmirx_dev->fence_lock, lock_flags);
+ 		if (hdmirx_dev->hdmirx_fence) {
+ 			dma_fence_signal(hdmirx_dev->hdmirx_fence->fence);
+@@ -3054,6 +3225,7 @@ static void line_flag_int_handler(struct rk_hdmirx_dev *hdmirx_dev, bool *handle
+ 				stream->next_buf = NULL;
+ 			}
+ 		} else {
++			atomic64_inc(&stream->capture_starved);
+ 			v4l2_dbg(3, debug, v4l2_dev,
+ 				 "%s: next_buf NULL, drop the frame!\n", __func__);
+ 		}
+@@ -3086,6 +3258,9 @@ static irqreturn_t hdmirx_dma_irq_handler(int irq, void *dev_id)
+ 
+ 	dma_stat1 = hdmirx_readl(hdmirx_dev, DMA_STATUS1);
+ 	dma_stat13 = hdmirx_readl(hdmirx_dev, DMA_STATUS13);
++	if (dma_stat1 & hdmirx_readl(hdmirx_dev, DMA_CONFIG4) &
++	    HDMIRX_DMA_ERROR_INTS)
++		atomic64_inc(&stream->capture_dma_errors);
+ 	v4l2_dbg(3, debug, v4l2_dev, "dma_irq st1:%#x, st13:%d\n",
+ 			dma_stat1, dma_stat13);
+ 
+@@ -3794,6 +3969,9 @@ static int hdmirx_parse_dt(struct rk_hdmirx_dev *hdmirx_dev)
+ 	if (of_property_read_bool(np, "cec-enable"))
+ 		hdmirx_dev->cec_enable = true;
+ 
++	if (of_property_read_bool(np, "hdr-support"))
++		hdmirx_dev->hdr_support = true;
++
+ 	ret = of_reserved_mem_device_init(dev);
+ 	if (ret)
+ 		dev_warn(dev, "No reserved memory for HDMIRX, use default CMA\n");
+@@ -3862,10 +4040,14 @@ static void hdmirx_edid_init_config(struct rk_hdmirx_dev *hdmirx_dev)
+ 	def_edid.pad = 0;
+ 	def_edid.start_block = 0;
+ 	def_edid.blocks = EDID_NUM_BLOCKS_MAX;
+-	if (hdmirx_dev->edid_version == HDMIRX_EDID_600M)
++	if (hdmirx_dev->edid_version == HDMIRX_EDID_HDR)
++		def_edid.edid = edid_init_data_hdr;
++	else if (hdmirx_dev->edid_version == HDMIRX_EDID_600M)
+ 		def_edid.edid = edid_init_data_600M;
+ 	else
+ 		def_edid.edid = edid_init_data_340M;
++	if (hdmirx_dev->hdr_support)
++		def_edid.edid = edid_init_data_hdr;
+ 	ret = hdmirx_write_edid(hdmirx_dev, &def_edid, false);
+ 	if (ret)
+ 		dev_err(hdmirx_dev->dev, "%s write edid failed!\n", __func__);
+@@ -3999,7 +4181,7 @@ static ssize_t edid_store(struct device *dev,
+ 	if (kstrtoint(buf, 10, &edid))
+ 		return -EINVAL;
+ 
+-	if (edid != HDMIRX_EDID_340M && edid != HDMIRX_EDID_600M)
++	if (edid < HDMIRX_EDID_340M || edid > HDMIRX_EDID_HDR)
+ 		return count;
+ 
+ 	if (hdmirx_dev->edid_version != edid) {
+@@ -4010,6 +4192,8 @@ static ssize_t edid_store(struct device *dev,
+ 		if (tx_5v_power_present(hdmirx_dev))
+ 			hdmirx_plugout(hdmirx_dev);
+ 		hdmirx_dev->edid_version = edid;
++		if (edid == HDMIRX_EDID_HDR)
++			hdmirx_dev->hdr_support = true;
+ 		hdmirx_edid_init_config(hdmirx_dev);
+ 
+ 		enable_irq(hdmirx_dev->hdmi_irq);
+@@ -4061,12 +4245,33 @@ static ssize_t status_store(struct device *dev,
+ 	return count;
+ }
+ 
++static ssize_t capture_stats_show(struct device *dev,
++				  struct device_attribute *attr, char *buf)
++{
++	struct rk_hdmirx_dev *hdmirx_dev = dev_get_drvdata(dev);
++	struct hdmirx_stream *stream = &hdmirx_dev->stream;
++	ssize_t n;
++
++	mutex_lock(&hdmirx_dev->stream_lock);
++	n = sysfs_emit(buf,
++		       "version=1 epoch=%llu frames=%lld starved=%lld dma_errors=%lld delivered=%u\n",
++		       (unsigned long long)stream->capture_epoch,
++		       (long long)atomic64_read(&stream->capture_frames),
++		       (long long)atomic64_read(&stream->capture_starved),
++		       (long long)atomic64_read(&stream->capture_dma_errors),
++		       READ_ONCE(stream->frame_idx));
++	mutex_unlock(&hdmirx_dev->stream_lock);
++	return n;
++}
++
++static DEVICE_ATTR_RO(capture_stats);
+ static DEVICE_ATTR_RO(audio_rate);
+ static DEVICE_ATTR_RO(audio_present);
+ static DEVICE_ATTR_RW(edid);
+ static DEVICE_ATTR_RW(status);
+ 
+ static struct attribute *hdmirx_attrs[] = {
++	&dev_attr_capture_stats.attr,
+ 	&dev_attr_audio_rate.attr,
+ 	&dev_attr_audio_present.attr,
+ 	&dev_attr_edid.attr,
+@@ -4147,6 +4352,9 @@ static const struct hdmirx_reg_table hdmirx_ctrl_table[] = {
+ 	{0x7c0, 0x7c8, HDMIRX_ATTR_RW},
+ 	{0x7cc, 0x7d0, HDMIRX_ATTR_RO},
+ 	{0x7d4, 0x7d4, HDMIRX_ATTR_RW},
++	{0x11a0, 0x11bc, HDMIRX_ATTR_RO},
++	{0x1200, 0x125c, HDMIRX_ATTR_RO},
++	{0x12a0, 0x12bc, HDMIRX_ATTR_RO},
+ 	{0x1580, 0x1598, HDMIRX_ATTR_RO},
+ 	{0x2000, 0x2000, HDMIRX_ATTR_WO},
+ 	{0x2004, 0x2004, HDMIRX_ATTR_RO},
+@@ -4345,6 +4553,7 @@ static int hdmirx_status_show(struct seq_file *s, void *v)
+ 	bool plugin;
+ 	u32 htot, vtot, fps;
+ 	u32 val;
++	struct hdr_metadata_infoframe hdmi_metadata;
+ 
+ 	plugin = tx_5v_power_present(hdmirx_dev);
+ 	seq_printf(s, "status: %s\n",  plugin ? "plugin" : "plugout");
+@@ -4455,11 +4664,46 @@ static int hdmirx_status_show(struct seq_file *s, void *v)
+ 
+ 	hdmirx_get_color_space(hdmirx_dev);
+ 	seq_puts(s, "Color Space: ");
+-	if (hdmirx_dev->cur_color_space < 8)
++	if (hdmirx_dev->cur_color_space < ARRAY_SIZE(hdmirx_color_space))
+ 		seq_printf(s, "%s\n", hdmirx_color_space[hdmirx_dev->cur_color_space]);
+ 	else
+ 		seq_puts(s, "Unknown\n");
+ 
++	seq_puts(s, "EOTF: ");
++	if (!hdmirx_get_hdr_matedata(hdmirx_dev, &hdmi_metadata)) {
++		switch (hdmi_metadata.eotf & 0x7) {
++		case HDMI_EOTF_TRADITIONAL_GAMMA_SDR:
++			seq_puts(s, "SDR");
++			break;
++		case HDMI_EOTF_TRADITIONAL_GAMMA_HDR:
++			seq_puts(s, "HDR");
++			break;
++		case HDMI_EOTF_SMPTE_ST2084:
++			seq_puts(s, "ST2084");
++			break;
++		case HDMI_EOTF_BT_2100_HLG:
++			seq_puts(s, "HLG");
++			break;
++		default:
++			seq_puts(s, "Not Defined\n");
++			return 0;
++		}
++		seq_printf(s, "\nx0: %d", hdmi_metadata.display_primaries[0].x);
++		seq_printf(s, "\t\t\t\ty0: %d\n", hdmi_metadata.display_primaries[0].y);
++		seq_printf(s, "x1: %d", hdmi_metadata.display_primaries[1].x);
++		seq_printf(s, "\t\t\t\ty1: %d\n", hdmi_metadata.display_primaries[1].y);
++		seq_printf(s, "x2: %d", hdmi_metadata.display_primaries[2].x);
++		seq_printf(s, "\t\t\t\ty2: %d\n", hdmi_metadata.display_primaries[2].y);
++		seq_printf(s, "white x: %d", hdmi_metadata.white_point.x);
++		seq_printf(s, "\t\t\twhite y: %d\n", hdmi_metadata.white_point.y);
++		seq_printf(s, "max lum: %d", hdmi_metadata.max_display_mastering_luminance);
++		seq_printf(s, "\t\t\tmin lum: %d\n", hdmi_metadata.min_display_mastering_luminance);
++		seq_printf(s, "max cll: %d", hdmi_metadata.max_cll);
++		seq_printf(s, "\t\t\tmax fall: %d\n", hdmi_metadata.max_fall);
++	} else {
++		seq_puts(s, "Off\n");
++	}
++
+ 	return 0;
+ }
+ 
+diff --git a/drivers/media/platform/rockchip/hdmirx/rk_hdmirx.h b/drivers/media/platform/rockchip/hdmirx/rk_hdmirx.h
+index d49f7c4fe..bef8aac13 100644
+--- a/drivers/media/platform/rockchip/hdmirx/rk_hdmirx.h
++++ b/drivers/media/platform/rockchip/hdmirx/rk_hdmirx.h
+@@ -261,6 +261,7 @@
+ #define PKTDEC_AVIIF_PB3_0			0x1204
+ #define RGB_QUANTIZATION_RANGE			GENMASK(27, 26)
+ #define EXTEND_COLORIMETRY			GENMASK(30, 28)
++#define AVI_COLORIMETRY				GENMASK(23, 22)
+ #define PKTDEC_AVIIF_PB7_4			0x1208
+ #define VIC_VAL_MASK				GENMASK(6, 0)
+ #define PKTDEC_AVIIF_PB11_8			0x120c
+@@ -276,6 +277,14 @@
+ #define PKTDEC_AUDIF_PB19_16			0x1254
+ #define PKTDEC_AUDIF_PB23_20			0x1258
+ #define PKTDEC_AUDIF_PB27_24			0x125c
++#define PKTDEC_DRMIF_PH2_1			0x12a0
++#define PKTDEC_DRMIF_PB3_0			0x12a4
++#define PKTDEC_DRMIF_PB7_4			0x12a8
++#define PKTDEC_DRMIF_PB11_8			0x12ac
++#define PKTDEC_DRMIF_PB15_12			0x12b0
++#define PKTDEC_DRMIF_PB19_16			0x12b4
++#define PKTDEC_DRMIF_PB23_20			0x12b8
++#define PKTDEC_DRMIF_PB27_24			0x12bc
+ 
+ #define PKTFIFO_CONFIG				0x1500
+ #define PKTFIFO_STORE_FILT_CONFIG		0x1504
+diff --git a/drivers/usb/gadget/function/f_uvc.c b/drivers/usb/gadget/function/f_uvc.c
+index 0fddb7010..b649d01d5 100644
+--- a/drivers/usb/gadget/function/f_uvc.c
++++ b/drivers/usb/gadget/function/f_uvc.c
+@@ -1335,4 +1335,5 @@ static struct usb_function *uvc_alloc(struct usb_function_instance *fi)
+ 
+ DECLARE_USB_FUNCTION_INIT(uvc, uvc_alloc_inst, uvc_alloc);
+ MODULE_LICENSE("GPL");
++MODULE_IMPORT_NS(DMA_BUF);
+ MODULE_AUTHOR("Laurent Pinchart");
+diff --git a/include/uapi/linux/rk_hdmirx_config.h b/include/uapi/linux/rk_hdmirx_config.h
+index 26dcea790..9ef390131 100644
+--- a/include/uapi/linux/rk_hdmirx_config.h
++++ b/include/uapi/linux/rk_hdmirx_config.h
+@@ -7,6 +7,7 @@
+ #ifndef _UAPI_RK_HDMIRX_CONFIG_H
+ #define _UAPI_RK_HDMIRX_CONFIG_H
+ 
++#include <drm/drm_mode.h>
+ #include <linux/types.h>
+ #include <linux/v4l2-controls.h>
+ 
+@@ -42,6 +43,9 @@ enum hdmirx_color_space {
+ 	HDMIRX_ADOBE_RGB = 4,
+ 	HDMIRX_BT2020_YCC_CONST_LUM = 5,
+ 	HDMIRX_BT2020_RGB_OR_YCC = 6,
++	HDMIRX_COLOR_UNSPECIFIED = 8,
++	HDMIRX_BT601 = 9,
++	HDMIRX_BT709 = 10,
+ };
+ 
+ /* Private v4l2 ioctl */
+@@ -78,6 +82,9 @@ enum hdmirx_color_space {
+ #define RK_HDMIRX_CMD_GET_COLOR_SPACE \
+ 	_IOR('V', BASE_VIDIOC_PRIVATE + 10, int)
+ 
++#define RK_HDMIRX_CMD_GET_HDR_METADATA \
++	_IOR('V', BASE_VIDIOC_PRIVATE + 18, struct hdr_metadata_infoframe)
++
+ /* Private v4l2 event */
+ #define RK_HDMIRX_V4L2_EVENT_SIGNAL_LOST \
+ 	(V4L2_EVENT_PRIVATE_START + 1)
+diff --git a/include/uapi/linux/videodev2.h b/include/uapi/linux/videodev2.h
+index b393c946a..9b18bd953 100644
+--- a/include/uapi/linux/videodev2.h
++++ b/include/uapi/linux/videodev2.h
+@@ -622,6 +622,8 @@ struct v4l2_pix_format {
+ #define V4L2_PIX_FMT_NV12    v4l2_fourcc('N', 'V', '1', '2') /* 12  Y/CbCr 4:2:0  */
+ #define V4L2_PIX_FMT_NV21    v4l2_fourcc('N', 'V', '2', '1') /* 12  Y/CrCb 4:2:0  */
+ #define V4L2_PIX_FMT_NV16    v4l2_fourcc('N', 'V', '1', '6') /* 16  Y/CbCr 4:2:2  */
++#define V4L2_PIX_FMT_NV15    v4l2_fourcc('N', 'V', '1', '5') /* 15  Y/CbCr 4:2:0 10-bit */
++#define V4L2_PIX_FMT_NV20    v4l2_fourcc('N', 'V', '2', '0') /* 20  Y/CbCr 4:2:2 10-bit */
+ #define V4L2_PIX_FMT_NV61    v4l2_fourcc('N', 'V', '6', '1') /* 16  Y/CrCb 4:2:2  */
+ #define V4L2_PIX_FMT_NV24    v4l2_fourcc('N', 'V', '2', '4') /* 24  Y/CbCr 4:4:4  */
+ #define V4L2_PIX_FMT_NV42    v4l2_fourcc('N', 'V', '4', '2') /* 24  Y/CrCb 4:4:4  */

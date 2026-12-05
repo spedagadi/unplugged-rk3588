@@ -1,0 +1,99 @@
+--- a/drivers/media/platform/rockchip/hdmirx/rk_hdmirx.c
++++ b/drivers/media/platform/rockchip/hdmirx/rk_hdmirx.c
+@@ -417,9 +417,10 @@
+ 	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xC9,
+ };
+ 
+-static char *hdmirx_color_space[8] = {
++static const char * const hdmirx_color_space[] = {
+ 	"xvYCC601", "xvYCC709", "sYCC601", "Adobe_YCC601",
+-	"Adobe_RGB", "BT2020_YcCbcCrc", "BT2020_RGB_OR_YCbCr"
++	"Adobe_RGB", "BT2020_YcCbcCrc", "BT2020_RGB_OR_YCbCr",
++	"Reserved", "Unspecified", "BT601", "BT709"
+ };
+ 
+ static const struct v4l2_dv_timings_cap hdmirx_timings_cap = {
+@@ -852,7 +853,20 @@
+ 	 */
+ 	hdmirx_readl(hdmirx_dev, PKTDEC_AVIIF_PH2_1);
+ 	val = hdmirx_readl(hdmirx_dev, PKTDEC_AVIIF_PB3_0);
+-	hdmirx_dev->cur_color_space = (val & EXTEND_COLORIMETRY) >> 28;
++	switch ((val & AVI_COLORIMETRY) >> 22) {
++	case 1:
++		hdmirx_dev->cur_color_space = HDMIRX_BT601;
++		break;
++	case 2:
++		hdmirx_dev->cur_color_space = HDMIRX_BT709;
++		break;
++	case 3:
++		hdmirx_dev->cur_color_space = (val & EXTEND_COLORIMETRY) >> 28;
++		break;
++	default:
++		hdmirx_dev->cur_color_space = HDMIRX_COLOR_UNSPECIFIED;
++		break;
++	}
+ 
+ 	v4l2_dbg(2, debug, v4l2_dev, "%s: video standard: %s\n", __func__,
+ 		 hdmirx_color_space[hdmirx_dev->cur_color_space]);
+@@ -1900,8 +1914,14 @@
+ 	const struct hdmirx_output_fmt *fmt;
+ 	unsigned int imagesize = 0, planes;
+ 	u32 xsubs = 1, ysubs = 1, i;
++	struct hdr_metadata_infoframe hdr = {};
++	bool hdr_present;
+ 
+ 	memset(&pixm->plane_fmt[0], 0, sizeof(struct v4l2_plane_pix_format));
++	pixm->xfer_func = V4L2_XFER_FUNC_DEFAULT;
++	hdr_present = !hdmirx_get_hdr_matedata(hdmirx_dev, &hdr);
++	if (hdr_present && hdr.eotf == HDMI_EOTF_SMPTE_ST2084)
++		pixm->xfer_func = V4L2_XFER_FUNC_SMPTE2084;
+ 	fmt = find_output_fmt(stream, pixm->pixelformat);
+ 	if (!fmt) {
+ 		fmt = &g_out_fmts[0];
+@@ -1944,6 +1964,15 @@
+ 			pixm->colorspace = V4L2_COLORSPACE_SRGB;
+ 	} else {
+ 		switch (hdmirx_dev->cur_color_space) {
++		case HDMIRX_BT709:
++			if (hdr_present && hdr.eotf != HDMI_EOTF_TRADITIONAL_GAMMA_SDR &&
++			    hdr.eotf != HDMI_EOTF_SMPTE_ST2084) {
++				pixm->colorspace = V4L2_COLORSPACE_DEFAULT;
++			} else {
++				pixm->colorspace = V4L2_COLORSPACE_REC709;
++			}
++			pixm->ycbcr_enc = V4L2_YCBCR_ENC_709;
++			break;
+ 		case HDMIRX_XVYCC601:
+ 			pixm->colorspace = V4L2_COLORSPACE_DEFAULT;
+ 			pixm->ycbcr_enc = V4L2_YCBCR_ENC_XV601;
+@@ -4635,7 +4664,7 @@
+ 
+ 	hdmirx_get_color_space(hdmirx_dev);
+ 	seq_puts(s, "Color Space: ");
+-	if (hdmirx_dev->cur_color_space < 8)
++	if (hdmirx_dev->cur_color_space < ARRAY_SIZE(hdmirx_color_space))
+ 		seq_printf(s, "%s\n", hdmirx_color_space[hdmirx_dev->cur_color_space]);
+ 	else
+ 		seq_puts(s, "Unknown\n");
+--- a/drivers/media/platform/rockchip/hdmirx/rk_hdmirx.h
++++ b/drivers/media/platform/rockchip/hdmirx/rk_hdmirx.h
+@@ -261,6 +261,7 @@
+ #define PKTDEC_AVIIF_PB3_0			0x1204
+ #define RGB_QUANTIZATION_RANGE			GENMASK(27, 26)
+ #define EXTEND_COLORIMETRY			GENMASK(30, 28)
++#define AVI_COLORIMETRY				GENMASK(23, 22)
+ #define PKTDEC_AVIIF_PB7_4			0x1208
+ #define VIC_VAL_MASK				GENMASK(6, 0)
+ #define PKTDEC_AVIIF_PB11_8			0x120c
+--- a/include/uapi/linux/rk_hdmirx_config.h
++++ b/include/uapi/linux/rk_hdmirx_config.h
+@@ -43,6 +43,9 @@
+ 	HDMIRX_ADOBE_RGB = 4,
+ 	HDMIRX_BT2020_YCC_CONST_LUM = 5,
+ 	HDMIRX_BT2020_RGB_OR_YCC = 6,
++	HDMIRX_COLOR_UNSPECIFIED = 8,
++	HDMIRX_BT601 = 9,
++	HDMIRX_BT709 = 10,
+ };
+ 
+ /* Private v4l2 ioctl */
