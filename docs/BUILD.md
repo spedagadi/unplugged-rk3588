@@ -1,211 +1,155 @@
-# Building a CM3588 image
+# Building an Unplugged RK3588 image
 
-This guide describes the source and build stages for an Unplugged CM3588 SD
-image. It is for developers familiar with Linux image building; device owners
-should use the [setup guide](../README.md) instead.
+This is the build index for the Unplugged RK3588 images. Each supported board
+has a profile under `native/boards/` and a detailed guide under
+[docs/boards/](boards/). Device owners should use the
+[setup guide](../README.md); this document is for developers.
 
-**Status:** a clean, end-to-end rebuild from this checkout has not yet been
-verified. The native SDK build needs an ARM64 environment, the image build
-needs FriendlyElec inputs, and the application packager needs a prepared board
-or equivalent staging environment. Some build inputs and exact versions still
-need to be identified. Do not present an image as reproducible or equivalent
-to the tested 1.0.0 candidate solely because these steps succeed.
+The images are **source plus pinned binaries**: the kernel, receiver patches,
+SDK, renderer and shell are built here, while the vendor root filesystem,
+boot region, firmware and Mali userspace are pinned binary inputs. A successful
+build does not by itself prove that the image boots or that every feature
+works; test the exact image on the target.
 
-## 1. Prepare the build environment
+## Supported boards
 
-Use Ubuntu 24.04 on an x86-64 machine or WSL2 for image assembly, with enough
-free disk space for kernel sources, SDK, rootfs and an approximately 8.8 GB
-raw image. Image assembly requires `sudo` and loop mounts; WSL must support
-them. Keep all work in a **dedicated disposable build directory**: image
-scripts replace staged rootfs and application files, and SDK scripts reset and
-clean their source checkouts.
+| Board | SoC | Pipeline | RAM budget | Guide |
+|---|---|---|---|---|
+| Radxa ROCK 5 ITX | RK3588 | pinned Radxa kernel + FriendlyElec rootfs + Radxa boot region | 4 GiB (`mem=4G`) | [rock5itx.md](boards/rock5itx.md) |
+| FriendlyElec CM3588 | RK3588 | FriendlyElec sd-fuse + vendor images | 4 GiB (`mem=4G`) | [cm3588.md](boards/cm3588.md) |
 
-You will also need:
+## Repository layout
 
-- A CM3588 or equivalent ARM64 Ubuntu 24.04 environment to build and verify
-  the native SDK and prepare the board-side app payload.
-- Git, Python 3, make, a C/C++ toolchain, Meson, Ninja, pkg-config, `rsync`,
-  `pigz`, `parted`, `mtools`, `device-tree-compiler` and Android sparse-image
-  tools (`simg2img`/`img2simg`). FriendlyElec's scripts may request further
-  packages.
-- For cross-building the shell: an AArch64 cross compiler and a matching ARM64
-  sysroot with the development headers and libraries used by
-  [`build-shell.sh`](../scripts/build-shell.sh) and
-  [`build-render.sh`](../scripts/build-render.sh), including the matching
-  Rockchip MPP and RGA dependencies. The exact sysroot preparation is not yet
-  captured as a verified, automated clean-host recipe.
-- A suitable FriendlyElec CM3588 minimal Ubuntu Noble base image, compatible
-  boot artifacts, kernel source and the matching Wi-Fi module. Obtain these
-  from FriendlyElec and observe their distribution terms.
-- An application seed (`s3_shell.ini` and presets), the release **public**
-  update-verification key, and a matching `8821cu.ko` if using the existing
-  packager. These are build inputs, not an instruction to copy a personal
-  device's private configuration.
-
-Clone the repository into the build workspace:
-
-```sh
-git clone https://github.com/spedagadi/unplugged-rk3588.git
-cd unplugged-rk3588
-git checkout 1.0.0
-export REPO="$PWD"
+```
+native/
+  rk3588/                     shared RK3588 layer
+    prepare-sysroot.sh        vendor rootfs -> clean cross-build sysroot
+    build-sdk.sh              FFmpeg-rockchip, libplacebo, mpv, vo_zion,
+                              renderer and shell
+    patches/common/           SoC/vendor kernel patches every board applies
+    image/                    image files shared by boards (sudoers)
+  boards/
+    rock5itx/                 board profile (see below)
+    cm3588/                   CM3588 patches (its image pipeline is separate)
+sdk/                          SDK pins and versions.env
+scripts/                      shell/renderer/app cross builds
+docs/boards/                  one detailed guide per board
 ```
 
-The source tag identifies the repository snapshot; equivalence to a particular
-image must be established separately from its build manifest and binaries.
+A board profile lives in `native/boards/<id>/` and contains only what differs
+between boards:
 
-## 2. Obtain the board inputs
+| File | Purpose |
+|---|---|
+| `board.conf` | kernel repo/commit, DTB name, vendor inputs and hashes, partition geometry, cmdline, runtime env, release stamp |
+| `kernel.config` | kernel configuration |
+| `patches/*.patch` | board device tree (and board-only quirks) |
+| `build-kernel.sh` | applies the common patches, then the board patches, and builds Image + DTB + modules |
+| `assemble-image.sh` | assembles the rootfs and image from the pinned inputs |
+| `build-image.sh` | runs the full pipeline into a new work directory |
 
-The build workstation used these upstream checkout revisions:
+Shared code must not hard-code a board. If a change is needed by more than one
+RK3588 board, it belongs in `native/rk3588/` (script or `patches/common/`).
 
-```sh
-export WORK="$HOME/unplugged-build"
-mkdir -p "$WORK"
-git clone https://github.com/friendlyarm/sd-fuse_rk3588.git "$WORK/sd-fuse"
-git -C "$WORK/sd-fuse" checkout 430f0c09ff7ce75f25eb21185c28016c27d660c1
-git clone https://github.com/friendlyarm/kernel-rockchip.git "$WORK/kernel"
-git -C "$WORK/kernel" checkout 30d3e1c2470a7282f37b96fdd4354314dda69aa3
-export SD_FUSE="$WORK/sd-fuse"
-export KERNEL_SRC="$WORK/kernel"
-```
+## Build stages
 
-These are checkout revisions, not proof that the original build trees had no
-local modifications. Before relying on them, compare the kernel, sd-fuse
-scripts, boot files, base image and configuration against the intended
-release. Follow the [FriendlyElec sd-fuse instructions](https://github.com/friendlyarm/sd-fuse_rk3588)
-to obtain the compatible minimal Noble board directory and its images archive.
-Record each downloaded input's origin and SHA-256. The exact published base
-archive and complete clean-build recipe remain to be verified.
+1. **Kernel** — checkout the pinned vendor kernel, apply
+   `native/rk3588/patches/common/*.patch` then `native/boards/<id>/patches/*.patch`,
+   apply the board config, build `Image`, the board DTB and modules, install
+   the Realtek 8821cu module, and validate module compression (XZ/CRC32) and
+   aliases. Emits `SHA256SUMS`.
+2. **Sysroot** — extract the pinned vendor rootfs, then add the SHA-256-pinned
+   Ubuntu build packages from the lock file. This is a build sysroot, not a
+   deployable root filesystem.
+3. **SDK** — cross-build FFmpeg-rockchip, libplacebo, the renderer, mpv with
+   `vo_zion`, and the shell against the sysroot. Emits its own `SHA256SUMS`.
+4. **Image** — verify every input hash, lay down the vendor boot region,
+   create the root partition, install kernel/DTB/modules and the SDK, install
+   the application and services, then run the offline gates and write a raw
+   `.img` plus `SHA256SUMS`.
 
-The kernel build does **not** apply the Unplugged patches automatically. In a
-fresh, dedicated checkout, apply the patches in numeric order and stop if any
-does not apply:
+Every stage requires a **new, nonexistent output directory**. Use a dedicated
+disposable workspace: the scripts mount, replace and clean files inside it.
 
-```sh
-for patch in "$REPO"/native/cm3588/kernel-*.patch; do
-  git -C "$KERNEL_SRC" apply --check "$patch" || exit 1
-  git -C "$KERNEL_SRC" apply "$patch" || exit 1
-done
-```
+## Prerequisites
 
-Do not silently skip failed patches or assume an existing kernel image has the
-changes. Kernel configuration and the separately built Wi-Fi module must match
-the target kernel and its modules.
+- x86-64 Ubuntu 24.04 or WSL2 with working loop mounts and passwordless
+  `sudo`, several tens of GiB of free disk space, and network access for the
+  pinned sources and packages unless a verified package cache is supplied.
+- `git`, `make`, an AArch64 cross toolchain, `qemu-aarch64-static`, `meson`,
+  `ninja`, `pkg-config`, `rsync`, `simg2img`, `sgdisk`, `e2fsck`,
+  `device-tree-compiler`, `openssl` and the other tools each script checks.
+- The board inputs, downloaded separately and verified by SHA-256 against
+  `board.conf`: the vendor rootfs archive and the vendor boot image.
 
-## 3. Build the ARM64 media SDK
+## Building a board
 
-On the ARM64 build machine, clone the same source tag and set `REPO` and
-`WORK` there too. `sdk/versions.env` pins FFmpeg-rockchip, libplacebo and mpv;
-[`sdk/MANIFEST.txt`](../sdk/MANIFEST.txt) records an earlier SDK build and is
-not proof that every later binary or patch is identical.
-
-Install the prerequisites with `sudo bash sdk/deps.sh`. Review the package
-list for your distribution and make sure Rockchip MPP/RGA development packages
-are available. The SDK's `vo_zion` patch links the renderer, so the renderer
-must be installed into the SDK prefix **before** building mpv:
+ROCK 5 ITX, one command:
 
 ```sh
-cd "$REPO"
-sudo install -d -o "$(id -u)" -g "$(id -g)" /opt/unplugged-sdk/arm64
-make -C native/render
-make -C native/render install
-export SRC_ROOT="$WORK/sdk-sources"
-export PREFIX=/opt/unplugged-sdk/arm64
-bash sdk/build-sdk.sh
-bash sdk/package-sdk.sh "$WORK"
+export WORK="$HOME/rock5itx-build"
+VENDOR="$HOME/downloads/ubuntu-noble-minimal-arm64-images-20280806.tgz" \
+BOOT_IMAGE="$HOME/downloads/rock-5-itx_bookworm_kde_b3.output.img.xz" \
+JOBS=4 bash native/boards/rock5itx/build-image.sh "$WORK"
 ```
 
-The SDK script resets and cleans its checkout directories under `SRC_ROOT`.
-Use an empty dedicated directory, never a working tree containing personal
-changes. Confirm the SDK's configure flags, patch hashes, runtime library
-resolution and hardware decode on a real CM3588 before using the artifact.
-The experimental x86 cross-build scripts under `scripts/cross` have not been
-qualified as an equivalent replacement for the native release SDK.
-
-## 4. Build and package the application
-
-The shell can be cross-built on the x86-64 host with a prepared matching ARM64
-sysroot and extracted SDK. Set `SDK_TGZ` to the absolute path of the SDK
-archive from step 3 and use separate disposable output directories:
+Stage by stage, with the same inputs:
 
 ```sh
-export SDK_TGZ="$WORK/path-to-sdk.tgz" # Replace with the actual archive.
-export SYSROOT="$WORK/sysroot"
-export SDK_PREFIX="$WORK/sdk/arm64"
-export OUT="$WORK/app-build"
-mkdir -p "$WORK/sdk"
-tar -xzf "$SDK_TGZ" -C "$WORK/sdk"
-bash "$REPO/scripts/build-render.sh"
-install -m 755 "$OUT/libzion_render.so" "$SDK_PREFIX/lib/libzion_render.so"
-bash "$REPO/scripts/build-shell.sh"
+JOBS=4 bash native/boards/rock5itx/build-kernel.sh "$WORK/kernel"
+VENDOR_SHA=<sha from board.conf> \
+  bash native/rk3588/prepare-sysroot.sh "$VENDOR" "$WORK/sysroot-build"
+JOBS=4 bash native/rk3588/build-sdk.sh "$WORK/sysroot-build/sysroot" "$WORK/sdk"
+bash native/boards/rock5itx/assemble-image.sh \
+  "$VENDOR" "$BOOT_IMAGE" "$WORK/kernel" "$WORK/sdk" "$WORK/image"
 ```
 
-Cross-built binaries have not been hardware-qualified by this guide; test
-them on the target before release.
-
-The current [`package-app.sh`](../native/cm3588/image/package-app.sh) runs on
-the board and expects a staged shell tree, indexer source, models, clean
-settings/presets, system files, a release public key and a matching
-`/lib/modules/<kernel-version>/extra/8821cu.ko`. Set `SHELL_SRC`, `IDX_SRC`,
-`MODELS_SRC`, `STATE_SRC`, `UNIT_SRC` and `KVER` to the appropriate prepared
-inputs before running:
+To build a debug image with key-only root SSH:
 
 ```sh
-bash "$REPO/native/cm3588/image/package-app.sh" 1.0.0 "$WORK"
+SSH_AUTHORIZED_KEY="$HOME/.ssh/board.pub" \
+  bash native/boards/rock5itx/build-image.sh "$WORK"
 ```
 
-The script packages files from the chosen staging environment; it does not
-construct a clean board environment from this repository alone. In particular,
-verify the seed, module and public-key provenance and the payload manifest.
-Never include personal media, network credentials, private signing keys, API
-keys or other secrets in an image. The packager can generate an obfuscated
-OMDb key from local inputs; obfuscation is **not** secrecy. Check the generated
-payload and image before any distribution.
+Debug images are for the bench only. Never distribute one; the release image
+masks SSH and locks the accounts.
 
-## 5. Assemble the SD image
+## Adding another RK3588 board
 
-Copy the verified SDK and app tarballs to the image-build host. Set their
-absolute paths and run the dependency check, then build:
+1. Add `native/boards/<id>/` with a `board.conf` copied from an existing
+   profile and adjusted: kernel repo/commit, DTB, vendor inputs and hashes,
+   boot geometry, cmdline, runtime device paths, release stamp.
+2. Add the board device tree patch under `patches/`. Do **not** copy the
+   common receiver patches; they are applied from `native/rk3588/patches/common/`.
+3. Copy `build-kernel.sh` and `assemble-image.sh` and adjust only what the
+   board genuinely changes. Prefer adding a `board.conf` variable over editing
+   logic.
+4. Verify the patch stack applies in order to the pristine pinned commit, and
+   that the DTB builds (`dtc`).
+5. Add `docs/boards/<id>.md` and a row in the table above.
+6. Run the same gates: input hashes, module aliases, dependency resolution,
+   ALSA parse, filesystem check, GPT check, and a boot test of the exact image
+   on a separate card.
 
-```sh
-export SDK_TGZ="$WORK/path-to-sdk.tgz"
-export APP_TGZ="$WORK/path-to-app.tgz"
-export SDK_PREFIX="$WORK/sdk/arm64"
-export SYSROOT="$WORK/sysroot"
-bash "$REPO/scripts/check-deps.sh"
-ENABLE_SSH=0 VERSION=1.0.0 \
-  bash "$REPO/native/cm3588/image/build-image.sh" "$SDK_TGZ" "$APP_TGZ"
-```
+## Gates before release
 
-Replace the example tarball paths with actual files. `ENABLE_SSH=0` is
-important for a customer image: the script's historical default enables SSH.
-Do not use `SKIP_KERNEL` or `SKIP_ROOTFS` for a clean build unless you have
-separately verified the reused inputs. The build performs image and app
-verification before creating a raw `.img` under `$SD_FUSE/out`.
-
-The bundled webpage guide has image links. If including it in a payload,
-ensure the referenced `images/` files accompany it; the current packager
-copies the guide Markdown but not its images.
-
-## 6. Verify before release
-
-1. Record the source commit, all upstream revisions, patch hashes, build
-   options, dependencies and SHA-256 for the image and input artifacts.
+1. Record the source commit, upstream revisions, patch hashes, build options,
+   dependency versions and the SHA-256 of every input and output.
 2. Verify there are no personal settings, network credentials, API keys,
-   private signing keys or other secrets in the image. Verify SSH is disabled
-   when intended.
-3. Verify and provide complete corresponding source, applicable licence texts,
-   notices and any required build/installation information for the exact
-   binaries. [Credits](../THIRD-PARTY.md) and source pins alone are not proof
-   of compliance.
-4. Flash the raw image to a **separate 16 GB or larger card**, verifying the
-   flash. This erases the selected card. Boot and test the exact image on the
-   target device.
-5. Test the intended HDMI, audio, player, network and update workflows.
-   4K50 HDR10 VP has a recorded Lean-profile zero-fault result; 4K60 VP,
-   repeated-mode-switch stability and numbered-frame identity remain
-   unqualified. A source tag or successful build does not change that status.
+   private signing keys or host keys in the image, and that SSH is masked for
+   a release build.
+3. Confirm the licence texts, notices and corresponding source for the exact
+   binaries; credits and pins alone are not proof of compliance.
+4. Flash to a **separate** card, verify the write, and boot and test the exact
+   image. Filenames and successful builds are not acceptance tests.
+5. Record which hardware was used and which tests passed.
 
-The 2026-12-01 1.0.0 candidate was assembled and checked, but was not boot-tested
-as an exact image at the time of packaging. Follow its accompanying build
-information and do not infer acceptance from the filename.
+## Provenance caveats
+
+The vendor rootfs, boot region, firmware, Mali userspace and OS packages are
+not built from source here. The pinned tags and hashes identify inputs, not a
+bit-reproducible build. Until a clean end-to-end rebuild from a fresh
+workspace has been verified with the final package lock, treat images as
+build candidates and distinguish them from hardware-tested artifacts. The
+platform handoffs in [docs/handoffs/](handoffs/) record what was actually
+verified on hardware and what remains open.
