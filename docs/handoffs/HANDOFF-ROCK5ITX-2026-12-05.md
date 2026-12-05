@@ -5,7 +5,9 @@ ROCK 5 ITX, its source-built image, what has been tested and what remains.
 This is a point-in-time record. The build files have since been reorganised
 into board profiles; current instructions are in the
 [build index](../BUILD.md) and the
-[ROCK 5 ITX guide](../boards/rock5itx.md).
+[ROCK 5 ITX guide](../boards/rock5itx.md). The restructure, the fan fix, the
+4 GB cap and the 1.0.1 images are recorded in
+[HANDOFF-2026-12-05-BOARD-PROFILES-1.0.1.md](HANDOFF-2026-12-05-BOARD-PROFILES-1.0.1.md).
 
 ## Status and deliverable
 
