@@ -44,8 +44,10 @@ Omit `SDK` to build the shared sysroot and SDK from source. The output is
 plus `SHA256SUMS`.
 
 Inputs are pinned in `board.conf`: the vendor rootfs archive, the 30 MiB boot
-head, and the vendor `uInitrd`/`initrd`/`boot.scr`/`boot.cmd`/logo bitmaps.
-The build verifies every hash before writing the image.
+head, and the vendor `uInitrd`/`initrd`/`boot.scr`/`boot.cmd`. The Unplugged
+1280×720 boot and kernel logos are installed from the shared
+`native/cm3588/image/` bitmaps instead of the vendor splash. The build
+verifies every hash before writing the image.
 
 ## Boot
 

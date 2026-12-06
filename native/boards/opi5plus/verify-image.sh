@@ -4,6 +4,9 @@
 #   verify-image.sh <image> [kernel-build-dir] [sdk-build-dir]
 set -euo pipefail
 
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+source "$here/board.conf"
+
 if [ "$#" -lt 1 ] || [ "$#" -gt 3 ]; then
     echo "Usage: $0 <image> [kernel-build-dir] [sdk-build-dir]" >&2
     exit 2
@@ -78,6 +81,8 @@ check "empty machine-id" 'test ! -s "$work/etc/machine-id"'
 check "EDID service enabled" 'test -L "$work/etc/systemd/system/multi-user.target.wants/unplugged-hdmi-edid.service"'
 check "caps drop-in" 'grep -q "AmbientCapabilities=CAP_SYS_ADMIN" "$work/etc/systemd/system/unplugged.service.d/10-caps.conf"'
 check "plymouth disabled" 'grep -q "plymouth.enable=0" "$work/boot/orangepiEnv.txt"'
+check "Unplugged boot logo" 'test "$(sha256sum "$work/boot/logo.bmp" | cut -d" " -f1)" = "$BOOT_LOGO_SHA"'
+check "Unplugged kernel logo" 'test "$(sha256sum "$work/boot/boot.bmp" | cut -d" " -f1)" = "$BOOT_KERNEL_LOGO_SHA"'
 check "mem=4G" 'grep -q "mem=4G" "$work/boot/orangepiEnv.txt"'
 check "cma=1G" 'grep -q "cma=1G" "$work/boot/orangepiEnv.txt"'
 

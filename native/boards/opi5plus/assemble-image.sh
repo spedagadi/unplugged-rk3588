@@ -44,10 +44,10 @@ $BOOT_STAGE_UINITRD_SHA  $BOOT_STAGE_UINITRD
 $BOOT_STAGE_INITRD_SHA  $BOOT_STAGE_INITRD
 $BOOT_STAGE_BOOT_SCR_SHA  $BOOT_STAGE_BOOT_SCR
 $BOOT_STAGE_BOOT_CMD_SHA  $BOOT_STAGE_BOOT_CMD
-$BOOT_STAGE_LOGO_SHA  $BOOT_STAGE_LOGO
-$BOOT_STAGE_BOOT_BMP_SHA  $BOOT_STAGE_BOOT_BMP
 EOF
 )
+printf '%s  %s\n' "$BOOT_LOGO_SHA" "$repo/$BOOT_LOGO_SRC" \
+                  "$BOOT_KERNEL_LOGO_SHA" "$repo/$BOOT_KERNEL_LOGO_SRC" | sha256sum -c -
 (cd "$kernel" && sha256sum -c SHA256SUMS)
 (cd "$sdk" && sha256sum -c SHA256SUMS)
 test -s "$kernel/rootfs/lib/modules/$kver/modules.dep"
@@ -134,8 +134,8 @@ sudo install -m 644 "$boot_stage/$BOOT_STAGE_UINITRD" "$root/boot/uInitrd"
 sudo install -m 644 "$boot_stage/$BOOT_STAGE_INITRD" "$root/boot/$BOOT_STAGE_INITRD"
 sudo install -m 644 "$boot_stage/$BOOT_STAGE_BOOT_SCR" "$root/boot/boot.scr"
 sudo install -m 644 "$boot_stage/$BOOT_STAGE_BOOT_CMD" "$root/boot/boot.cmd"
-sudo install -m 644 "$boot_stage/$BOOT_STAGE_LOGO" "$root/boot/logo.bmp"
-sudo install -m 644 "$boot_stage/$BOOT_STAGE_BOOT_BMP" "$root/boot/boot.bmp"
+sudo install -m 644 "$repo/$BOOT_LOGO_SRC" "$root/boot/logo.bmp"
+sudo install -m 644 "$repo/$BOOT_KERNEL_LOGO_SRC" "$root/boot/boot.bmp"
 sudo tee "$root/boot/orangepiEnv.txt" >/dev/null <<EOF
 verbosity=1
 bootlogo=true
