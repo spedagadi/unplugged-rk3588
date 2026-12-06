@@ -36,7 +36,7 @@ records the ROCK 5 ITX/CM3588 1.0.1 work.
 |---|---|
 | Image | `unplugged-opi5plus-1.0.1-validation-4gb.img` |
 | Size | 8,589,934,592 bytes (8 GiB) |
-| SHA-256 | `3ab60b284121db951641a6883a7dcdfd1c35c8cd0c44e7f66247770243d0ef58` |
+| SHA-256 | `e2394efff5a560efe3c098eacf7fd3e9de2882152bef10575315fe1711dd6e2a` |
 | Kernel Image | SHA-256 `52b64f96f5962a846268f675d65497067971023c13e5081eb10ebcacf852ac17` |
 | DTB | SHA-256 `f4deaf47da025f7784b7d39b10dac1d5b121b8920dd06d862ae0e26fe7ec7f4b` |
 | SDK | ROCK 5 ITX 1.0.1 build (mpv `12e84bca…`, renderer `d89aecd2…`, shell `2ea628ca…`) |
@@ -46,8 +46,9 @@ Build host path: `/home/builder/opi5plus-1.0.1-validation/image/`.
 The first assembly installed the Orange Pi vendor splash
 (`logo.bmp` 800×480, `boot.bmp` 320×240). The image was repatched in place with
 the shared Unplugged 1280×720 brand bitmaps from
-`native/cm3588/image/boot-logo.bmp` and `boot-logo-kernel.bmp`; the SHA above
-is the patched artifact.
+`native/cm3588/image/boot-logo.bmp` and `boot-logo-kernel.bmp`, and with the
+centred transition wordmark `native/shell/www/assets/wordmark-brand.png`.
+The SHA above is the final patched artifact.
 
 ## Profile and build
 
@@ -98,24 +99,31 @@ was run with the reused SDK.
 - **Vendor boot logos.** The first profile installed the Orange Pi vendor
   `logo.bmp`/`boot.bmp`. The profile now installs the shared Unplugged
   1280×720 bitmaps (`BOOT_LOGO_SRC`/`BOOT_KERNEL_LOGO_SRC`); the validation
-  artifact was repatched, so its hash is `3ab60b28…`, not `5af5daa1…`.
+  artifact was repatched, so its hash is `e2394eff…`, not `5af5daa1…`.
+- **Transition wordmark.** `status_frame()` loads the centred brand from
+  `/home/pi/shell/www/assets/wordmark-brand.png`. The new board profiles
+  copied only the web `wordmark.png`, so the transition screen had no logo.
+  The shared 39 KB `wordmark-brand.png` is now in
+  `native/shell/www/assets/`, pinned by `BRAND_ART_SHA` and checked by the
+  image verifier; the validation image was repatched with it.
 
 ## Offline verification
 
-`verify-image.sh` passed 29 checks: boot files, 1.0.1 app, SDK renderer/mpv,
-rtw89 module/firmware, `/dev/video0`, `rockchiphdmi1`, `RAM=4G`,
-`CAPS=EXPERIMENTAL`, `pi` user, masked SSH and no host keys, empty machine-id,
-EDID service, caps drop-in, Plymouth off, the Unplugged 1280×720 boot and
-kernel logos, `mem=4G`, `cma=1G`, matching fstab UUID, and byte-identical
-Image/DTB/shell/renderer against the build outputs. Rootfs: 3.5 GiB used,
-4.0 GiB free.
+`verify-image.sh` passed 30 checks: boot files, 1.0.1 app, the centred
+transition wordmark, SDK renderer/mpv, rtw89 module/firmware, `/dev/video0`,
+`rockchiphdmi1`, `RAM=4G`, `CAPS=EXPERIMENTAL`, `pi` user, masked SSH and no
+host keys, empty machine-id, EDID service, caps drop-in, Plymouth off, the
+Unplugged 1280×720 boot and kernel logos, `mem=4G`, `cma=1G`, matching fstab
+UUID, and byte-identical Image/DTB/shell/renderer against the build outputs.
+Rootfs: 3.5 GiB used, 4.0 GiB free.
 
 ## Not proven
 
 - **Boot.** The image has not been flashed or booted.
-- **Logo display.** The Unplugged 1280×720 bitmap has not yet been displayed by
-  the Orange Pi U-Boot; the vendor logo was 800×480, so the size/mode
-  compatibility is unverified until first boot.
+- **Logo display.** Neither the Unplugged 1280×720 boot logo nor the centred
+  transition wordmark has been seen on the panel yet. The vendor boot logo was
+  800×480, so the U-Boot size/mode compatibility is unverified until first
+  boot.
 - **G1 — 10-bit HDR capture.** Not proven on this image.
 - **G2 — VP picture.** Not proven on this image.
 - **G3 — DV P7 FEL.** Not proven on this image.

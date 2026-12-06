@@ -46,8 +46,10 @@ plus `SHA256SUMS`.
 Inputs are pinned in `board.conf`: the vendor rootfs archive, the 30 MiB boot
 head, and the vendor `uInitrd`/`initrd`/`boot.scr`/`boot.cmd`. The Unplugged
 1280×720 boot and kernel logos are installed from the shared
-`native/cm3588/image/` bitmaps instead of the vendor splash. The build
-verifies every hash before writing the image.
+`native/cm3588/image/` bitmaps instead of the vendor splash. The shell's
+centred transition wordmark is the shared
+`native/shell/www/assets/wordmark-brand.png`. The build verifies every hash
+before writing the image.
 
 ## Boot
 

@@ -66,6 +66,7 @@ check "OPi DTB present" 'test -s "$work/boot/dtb/rockchip/rk3588-orangepi-5-plus
 check "uInitrd present" 'test -s "$work/boot/uInitrd"'
 check "boot.scr present" 'test -s "$work/boot/boot.scr"'
 check "app version 1.0.1" 'test -s "$work/opt/unplugged/app/1.0.1/shell/unplugged_shell"'
+check "transition brand art" 'test "$(sha256sum "$work/opt/unplugged/app/1.0.1/shell/www/assets/wordmark-brand.png" | cut -d" " -f1)" = "$BRAND_ART_SHA"'
 check "SDK renderer present" 'test -s "$work/opt/unplugged-sdk/arm64/lib/libzion_render.so"'
 check "mpv present" 'test -x "$work/opt/unplugged-sdk/arm64/bin/mpv"'
 check "rtw89 firmware" 'test -s "$work/lib/firmware/rtw89/rtw8852b_fw.bin"'

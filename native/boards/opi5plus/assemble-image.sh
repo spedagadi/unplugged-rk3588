@@ -48,6 +48,7 @@ EOF
 )
 printf '%s  %s\n' "$BOOT_LOGO_SHA" "$repo/$BOOT_LOGO_SRC" \
                   "$BOOT_KERNEL_LOGO_SHA" "$repo/$BOOT_KERNEL_LOGO_SRC" | sha256sum -c -
+printf '%s  %s\n' "$BRAND_ART_SHA" "$repo/native/shell/www/assets/wordmark-brand.png" | sha256sum -c -
 (cd "$kernel" && sha256sum -c SHA256SUMS)
 (cd "$sdk" && sha256sum -c SHA256SUMS)
 test -s "$kernel/rootfs/lib/modules/$kver/modules.dep"
