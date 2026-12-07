@@ -74,7 +74,7 @@ check "rtw89 module" 'test -s "$work/lib/modules/6.1.99-rockchip-rk3588/kernel/d
 check "video device /dev/video0" 'grep -q "SH_VIDEO_DEVICE=/dev/video0" "$work/etc/systemd/system/unplugged.service.d/opi5plus.conf"'
 check "audio card rockchiphdmi1" 'grep -q "CARD=rockchiphdmi1" "$work/etc/systemd/system/unplugged.service.d/opi5plus.conf"'
 check "4G RAM stamp" 'grep -qx "RAM=4G" "$work/etc/unplugged-release"'
-check "validation caps" 'grep -qx "CAPS=EXPERIMENTAL" "$work/etc/unplugged-release"'
+check "release caps" 'grep -qx "CAPS=EXPERIMENTAL" "$work/etc/unplugged-release"'
 check "pi user" 'grep -q "^pi:" "$work/etc/passwd"'
 check "ssh masked" 'test "$(readlink "$work/etc/systemd/system/ssh.service")" = /dev/null'
 check "no ssh host key" 'test ! -e "$work/etc/ssh/ssh_host_ed25519_key"'

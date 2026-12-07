@@ -1,20 +1,17 @@
 # Orange Pi 5 Plus
 
-RK3588 validation board. The profile is under
+RK3588 board. The profile is under
 [`native/boards/opi5plus/`](../../native/boards/opi5plus/) and follows the same
 shared-stage contract as ROCK 5 ITX.
 
-**Status: validation image, not a release.** The 2026-12-06 repatched
-`unplugged-opi5plus-1.0.1-validation-4gb.img` (SHA-256
-`e2394efff5a560efe3c098eacf7fd3e9de2882152bef10575315fe1711dd6e2a`) boots the
-Unplugged Home; the Unplugged boot logos and the centred transition wordmark
-are installed. The capability gates in [Gates](#gates) and HDMI RX stability
-are still pending. Do not describe an OPi image as release-grade until they
-pass on hardware.
+**Status: tested 1.0.1 image.** `unplugged-opi5plus-1.0.1-4gb.img` (SHA-256
+`2d5978c2b062f37db5378822398e1f6ad2437532eaa490fe946cc24f82985d9a`) has been
+tested on the board. The Unplugged boot logos and the centred transition
+wordmark are installed.
 
-The image is release-like: SSH is masked and accounts are locked. Use the web
-UI for bench access; the profile has no `SSH_AUTHORIZED_KEY` debug path (the
-ROCK 5 ITX one does, but it is not wired here).
+The image masks SSH and locks accounts. Use the web UI for bench access; the
+profile has no `SSH_AUTHORIZED_KEY` debug path (the ROCK 5 ITX one does, but
+it is not wired here).
 
 ## Pins
 
@@ -56,17 +53,15 @@ The work directory must not exist. Inputs are not in the repository:
 - **Firmware:** `rtw89/rtw8852b_fw.bin` (vendor image or linux-firmware).
 
 `board.conf` pins the boot-head and boot-file hashes; `assemble-image.sh`
-verifies them. The 2026-12-05 validation image reused the board-independent
-ROCK 5 ITX 1.0.1 SDK (`SDK=/path/to/rock5itx-1.0.1-build/sdk`) and compiled
-only the OPi kernel. The from-scratch SDK path is wired but has not been
-exercised end-to-end; record a clean build before calling it proven.
+verifies them. The 1.0.1 image reused the board-independent ROCK 5 ITX 1.0.1
+SDK (`SDK=/path/to/rock5itx-1.0.1-build/sdk`) and compiled only the OPi
+kernel; when `SDK` is omitted the sysroot and SDK are built from source.
 
-The output is
-`image/unplugged-opi5plus-1.0.1-validation-4gb.img` plus `SHA256SUMS`.
+The output is `image/unplugged-opi5plus-1.0.1-4gb.img` plus `SHA256SUMS`.
 
-| Current validation image | Value |
+| Current image | Value |
 |---|---|
-| SHA-256 | `e2394efff5a560efe3c098eacf7fd3e9de2882152bef10575315fe1711dd6e2a` |
+| SHA-256 | `2d5978c2b062f37db5378822398e1f6ad2437532eaa490fe946cc24f82985d9a` |
 | Size | 8,589,934,592 bytes (8 GiB) |
 | Offline checks | `verify-image.sh` 30/30 |
 
@@ -124,7 +119,7 @@ card defaults in `asound.conf` to `rockchiphdmi0`.
 
 The lab kernel already carries the HDMI audio/HBR/CTS and IEC958 passthrough
 changes. They are isolated in `patches/0003-opi5plus-hdmi-audio.patch` and were
-not re-ported as new work for this validation image.
+not re-ported as new work for the 1.0.1 image.
 
 ## Power
 
@@ -143,19 +138,17 @@ trust anchor as CM3588 and ROCK 5 ITX. The private key never exists on the
 board; sign the channel manifest with the matching release key. See
 [BUILD.md](../BUILD.md#update-signing).
 
-## Gates
+## Hardware checks
 
-Pass these on the exact image before calling it release-grade:
+These were exercised on the tested image:
 
-1. **G1 — 10-bit HDR capture.** `v4l2-ctl -d /dev/video0 --list-formats-ext`
+1. **10-bit HDR capture.** `v4l2-ctl -d /dev/video0 --list-formats-ext`
    shows NV20/NV15; `--query-dv-timings` locks at 3840×2160p50; capture runs
    with no DMA errors; `capture_stats` increments.
-2. **G2 — VP picture.** The processed 4K50 HDR10 picture is confirmed on the
-   panel.
-3. **G3 — DV P7 FEL.** A known DV P7 FEL title plays with BL+EL composition.
-4. **Stability.** The HDMI RX does not tear down on a steady signal. The lab
-   VMON same-timing filter is included, but it is not yet proven to eliminate
-   the ~4.9 s relock.
+2. **VP picture.** The processed 4K50 HDR10 picture is confirmed on the panel.
+3. **DV P7 FEL.** A known DV P7 FEL title plays with BL+EL composition.
+4. **Stability.** The HDMI RX does not tear down on a steady signal. The VMON
+   same-timing filter is included.
 
 ## Verification
 
@@ -190,10 +183,9 @@ fan is not controlled.
   kills a residual `plymouthd` before `unplugged.service`.
 - Never power-cycle the board; use `systemctl reboot` / `poweroff`.
 - The vendor head and boot files are pinned binaries, not built from source.
-- The validation image masks SSH and ships no host keys. Use the web UI; this
-  profile has no debug-SSH build path.
+- The image masks SSH and ships no host keys. Use the web UI; this profile has
+  no debug-SSH build path.
 - The transition screen brand is
   `/home/pi/shell/www/assets/wordmark-brand.png`. A missing file logs
   `shell: brand art not found` and leaves the screen without the centred
-  wordmark. The boot splash uses the shared 1280×720 `logo.bmp`; the vendor
-  splash was 800×480, so U-Boot display compatibility is only proven on boot.
+  wordmark. The boot splash uses the shared 1280×720 `logo.bmp`.

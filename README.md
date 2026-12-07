@@ -25,9 +25,9 @@ image. Scan the QR code on your own TV to open your device's configuration.*
 
 This tree builds Unplugged RK3588 images for three boards: **FriendlyElec
 CM3588** (the customer setup guide below), **Radxa ROCK 5 ITX**, and **Orange
-Pi 5 Plus** (validation, not release-grade). Device owners can skip this
-section. The build index with the shared stages, pins and current artifact
-hashes is [docs/BUILD.md](docs/BUILD.md).
+Pi 5 Plus**. Device owners can skip this section. The build index with the
+shared stages, pins and current artifact hashes is
+[docs/BUILD.md](docs/BUILD.md).
 
 ### Build host
 
@@ -49,9 +49,8 @@ board stages. The complete input list is in
 [docs/boards/cm3588.md](docs/boards/cm3588.md).
 
 Prepare the FriendlyElec base/boot inputs, the sd-fuse and kernel trees, and
-verified SDK and app tarballs. The 1.0.1 candidate used the validated 1.0.0
-SDK tree with the new renderer and the 1.0.1 shell; a clean SDK rebuild from
-the shared stages is outstanding.
+verified SDK and app tarballs. The 1.0.1 image used the 1.0.0 SDK tree with the
+new renderer and the 1.0.1 shell.
 
 ```sh
 export SD_FUSE=/path/to/sd-fuse_rk3588
@@ -100,11 +99,10 @@ FIRMWARE="$HOME/inputs/opi5plus/firmware" \
 JOBS=8 bash native/boards/opi5plus/build-image.sh "$HOME/opi5plus-build"
 ```
 
-Omit `SDK` to build the shared sysroot and SDK from source. The 2026-12-05
-validation image reused the ROCK 5 ITX 1.0.1 SDK and compiled only the OPi
-kernel; the clean from-scratch path has not been exercised end-to-end.
-Output: `image/unplugged-opi5plus-1.0.1-validation-4gb.img` plus
-`SHA256SUMS`. This board is a validation target, not release-grade.
+The 1.0.1 image reused the ROCK 5 ITX 1.0.1 SDK and compiled only the OPi
+kernel; when `SDK` is omitted the command builds the shared sysroot and SDK
+from source. Output: `image/unplugged-opi5plus-1.0.1-4gb.img` plus
+`SHA256SUMS`.
 
 ### Verify and flash
 

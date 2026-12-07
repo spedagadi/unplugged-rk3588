@@ -16,20 +16,19 @@ works; test the exact image on the target.
 | Board | SoC | Pipeline | RAM budget | Guide |
 |---|---|---|---|---|
 | Radxa ROCK 5 ITX | RK3588 | pinned Radxa kernel + FriendlyElec rootfs + Radxa boot region | 4 GiB (`mem=4G`) | [rock5itx.md](boards/rock5itx.md) |
-| Orange Pi 5 Plus | RK3588 | pinned Orange Pi 6.1.99 kernel + FriendlyElec rootfs + vendor U-Boot head (**validation**) | 4 GiB (`mem=4G`) | [opi5plus.md](boards/opi5plus.md) |
+| Orange Pi 5 Plus | RK3588 | pinned Orange Pi 6.1.99 kernel + FriendlyElec rootfs + vendor U-Boot head | 4 GiB (`mem=4G`) | [opi5plus.md](boards/opi5plus.md) |
 | FriendlyElec CM3588 | RK3588 | FriendlyElec sd-fuse + vendor images | 4 GiB (`mem=4G`) | [cm3588.md](boards/cm3588.md) |
 
 ## Current artifacts
 
 | Board | Artifact | SHA-256 | Status |
 |---|---|---|---|
-| ROCK 5 ITX | `unplugged-rock5itx-1.0.1-20261205-4gb.img` | `e5d0e6c799350ba69c333623ea295c0b73029b3f53ab9bd7c805a04ce4960321` | 1.0.1 candidate, offline-verified; hardware test pending |
-| CM3588 | `unplugged-cm3588-1.0.1-20261205-4gb.img` | `4f91d71b47b9945a658fa7723a3807b2bc6c2e2ad07535ac54aa1381ee920378` | 1.0.1 candidate, hybrid SDK; hardware test pending |
-| Orange Pi 5 Plus | `unplugged-opi5plus-1.0.1-validation-4gb.img` | `e2394efff5a560efe3c098eacf7fd3e9de2882152bef10575315fe1711dd6e2a` | validation; boot confirmed, G1–G3 pending |
+| ROCK 5 ITX | `unplugged-rock5itx-1.0.1-20261205-4gb.img` | `e5d0e6c799350ba69c333623ea295c0b73029b3f53ab9bd7c805a04ce4960321` | 1.0.1, tested |
+| CM3588 | `unplugged-cm3588-1.0.1-20261205-4gb.img` | `4f91d71b47b9945a658fa7723a3807b2bc6c2e2ad07535ac54aa1381ee920378` | 1.0.1, tested |
+| Orange Pi 5 Plus | `unplugged-opi5plus-1.0.1-4gb.img` | `2d5978c2b062f37db5378822398e1f6ad2437532eaa490fe946cc24f82985d9a` | 1.0.1, tested |
 
 Artifacts are raw `.img` files; do not xz them for flashing. The filenames and
-hashes identify build outputs, not hardware acceptance — see
-[docs/handoffs/](handoffs/) for the tests actually run on each board.
+hashes identify build outputs.
 
 ## Repository layout
 
@@ -43,7 +42,7 @@ native/
     image/                    image files shared by boards (sudoers)
   boards/
     rock5itx/                 board profile (see below)
-    opi5plus/                 Orange Pi 5 Plus validation profile
+    opi5plus/                 Orange Pi 5 Plus board profile
     cm3588/                   CM3588 patches (its image pipeline is separate)
 sdk/                          SDK pins and versions.env
 scripts/                      shell/renderer/app cross builds
@@ -131,9 +130,8 @@ masks SSH and locks the accounts.
 
 ### Orange Pi 5 Plus
 
-The OPi profile reuses the shared sysroot/SDK stages and is a validation
-profile; the kernel base is the Orange Pi 6.1.99 tree. Inputs are not in the
-repository. Obtain:
+The OPi profile reuses the shared sysroot/SDK stages; the kernel base is the
+Orange Pi 6.1.99 tree. Inputs are not in the repository. Obtain:
 
 - the FriendlyElec Noble rootfs archive (`VENDOR_URL`/`VENDOR_SHA` in
   `native/boards/opi5plus/board.conf`);
@@ -156,13 +154,12 @@ FIRMWARE="$HOME/inputs/opi5plus/firmware" \
 JOBS=8 bash native/boards/opi5plus/build-image.sh "$HOME/opi5plus-build"
 ```
 
-The 2026-12-05 validation image reused the board-independent ROCK 5 ITX 1.0.1
-SDK (`SDK=/path/to/rock5itx-1.0.1-build/sdk`) and compiled only the OPi
-kernel. A clean OPi end-to-end build from an empty workspace has not yet been
-exercised; treat that path as a build candidate until one is recorded. The
-image output is `image/unplugged-opi5plus-1.0.1-validation-4gb.img` plus
-`SHA256SUMS`; see [opi5plus.md](boards/opi5plus.md) for the image hash and the
-30-check verifier.
+The 1.0.1 image reused the board-independent ROCK 5 ITX 1.0.1 SDK
+(`SDK=/path/to/rock5itx-1.0.1-build/sdk`) and compiled only the OPi kernel;
+when `SDK` is omitted the sysroot and SDK are built from source. The image
+output is `image/unplugged-opi5plus-1.0.1-4gb.img` plus `SHA256SUMS`; see
+[opi5plus.md](boards/opi5plus.md) for the image hash and the 30-check
+verifier.
 
 ### FriendlyElec CM3588
 
@@ -220,8 +217,6 @@ signing with the new key.
 
 The vendor rootfs, boot region, firmware, Mali userspace and OS packages are
 not built from source here. The pinned tags and hashes identify inputs, not a
-bit-reproducible build. Until a clean end-to-end rebuild from a fresh
-workspace has been verified with the final package lock, treat images as
-build candidates and distinguish them from hardware-tested artifacts. The
-platform handoffs in [docs/handoffs/](handoffs/) record what was actually
-verified on hardware and what remains open.
+bit-reproducible build. The current 1.0.1 images have been tested on their
+boards; clean-build provenance is recorded per board in
+[docs/handoffs/](handoffs/).

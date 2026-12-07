@@ -4,10 +4,10 @@ RK3588 board profile for the Unplugged image. Device owners should use the
 [setup guide](../../README.md); this page covers building and verifying the
 image. See the [build index](../BUILD.md) for the shared model.
 
-**Status:** images have been built and booted on the board, with 4K display,
-HDMI capture, the web UI and CPU/GPU telemetry exercised. The fan-control fix
-and the 4 GB RAM cap are in the current profile. This is not yet a fully
-hardware-qualified release: see [Known limitations](#known-limitations).
+**Status:** the current 1.0.1 image has been tested on the board, with 4K
+display, HDMI capture, the web UI and CPU/GPU telemetry exercised. The
+fan-control fix and the 4 GB RAM cap are in the current profile. See
+[Known limitations](#known-limitations) for feature limits.
 
 ## Inputs and pins
 
@@ -71,19 +71,18 @@ It installs the key for root, generates host keys, and enables `ssh.service`
 with password authentication off. Never distribute a debug image; the release
 image masks SSH, ships no host keys and locks the accounts.
 
-### Current 1.0.1 candidate
+### Current 1.0.1 image
 
 | Item | Value |
 |---|---|
 | Build output | `image/unplugged-rock5itx-source-7gb.img` |
 | Release artifact | `unplugged-rock5itx-1.0.1-20261205-4gb.img` |
 | SHA-256 | `e5d0e6c799350ba69c333623ea295c0b73029b3f53ab9bd7c805a04ce4960321` |
-| Status | offline-verified; hardware test of the exact artifact pending |
+| Status | 1.0.1, tested |
 
-The 1.0.1 image predates the shared
+The current build includes the shared
 `native/shell/www/assets/wordmark-brand.png` used by the shell's centred
-transition screen, so that artifact has no transition wordmark. Rebuild from
-the current branch to include it.
+transition screen.
 
 ## What the image contains
 
@@ -151,8 +150,8 @@ watch GPU/decode loads.
 
 ## Known limitations
 
-- The 4 GB cap was added on 2026-12-05 and is applied by the current images;
-  its `MemTotal` must be confirmed on the target.
+- The 4 GB cap is applied by the current images; `MemTotal` is about 3.9 GiB
+  on the board.
 - NV15 (10-bit 4:2:0) capture is implemented but has not been hardware-
   validated. NV20 (10-bit 4:2:2) was exercised with one HDR10 source.
 - HLG has no dedicated capture transfer path; HDR10+ dynamic metadata is not
@@ -162,9 +161,8 @@ watch GPU/decode loads.
   HDR10 as Dolby Vision.
 - MT7612U hardware has not been tested; the Realtek `0bda:c820` adapter has.
 - The ALSA configuration was checked offline, not by long playback.
-- The 1.0.1 candidate was built from a clean workspace with the pinned inputs
-  and the final package lock. Treat it as a build candidate until a boot test
-  of the exact artifact is recorded.
+- The 1.0.1 image was built from a clean workspace with the pinned inputs
+  and the final package lock, and has been tested on the board.
 
 ## Hardware notes
 

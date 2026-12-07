@@ -13,6 +13,9 @@ this document.
 
 ## Status at handoff
 
+> Post-handoff update (2026-12-07): the CM3588, ROCK 5 ITX and Orange Pi 5 Plus
+> images have been tested on their boards.
+
 - Branch `rk3588/rock5itx-board`, **8 commits ahead of `main` at `eba677f`**
   (seven code/docs commits plus this handoff), working tree clean, **not
   pushed**. `main` still tracks `origin/main`.

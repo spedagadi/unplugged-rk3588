@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build a complete, flashable Orange Pi 5 Plus validation image.
+# Build a complete, flashable Orange Pi 5 Plus image.
 #
 #   VENDOR=/path/to/ubuntu-noble-minimal-arm64-images-20280806.tgz \
 #   BOOT_HEAD=/path/to/opi-sd-head.img \
@@ -9,8 +9,8 @@
 #   JOBS=8 bash build-image.sh <new-work-directory>
 #
 # SDK is optional. When omitted, the shared RK3588 sysroot and SDK stages are
-# built. For the 1.0.1 validation image the existing board-independent SDK is
-# reused; the only new compile is the OPi kernel.
+# built. For the 1.0.1 image the existing board-independent SDK may be reused;
+# the only new compile is the OPi kernel.
 set -euo pipefail
 
 if [ "$#" -ne 1 ]; then

@@ -281,7 +281,7 @@ sudo truncate -s 0 "$root/etc/machine-id"
 sudo ln -sfn /etc/machine-id "$root/var/lib/dbus/machine-id"
 printf 'HW=%s\nRAM=%s\nBUILT=%s\nCAPS=%s\nSDK=%s\nBUILD=%s\n' \
     "$STAMP_HW" "$STAMP_RAM" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-    "$STAMP_CAPS" "OPI5PLUS-VALIDATION" "$STAMP_BUILD" |
+    "$STAMP_CAPS" "$STAMP_SDK" "$STAMP_BUILD" |
     sudo tee "$root/etc/unplugged-release" >/dev/null
 
 sudo install -m 755 "$(command -v qemu-aarch64-static)" "$root/usr/bin/qemu-aarch64-static"

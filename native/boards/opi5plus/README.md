@@ -1,6 +1,6 @@
 # Orange Pi 5 Plus
 
-RK3588 validation board profile for the Unplugged image.
+RK3588 board profile for the Unplugged image.
 
 - `board.conf` — every pin and board-specific value (kernel commit, vendor
   inputs, boot geometry, cmdline, runtime devices, release stamp).
@@ -13,8 +13,7 @@ RK3588 validation board profile for the Unplugged image.
 - `build-kernel.sh`, `assemble-image.sh` — board stages.
 - `build-image.sh` — runs the full pipeline into a new work directory.
 
-This profile is a **validation** profile. It is not a release until the OPi
-capability gates (10-bit HDR capture, VP picture, DV P7 FEL) pass on hardware.
+This profile builds the Orange Pi 5 Plus 1.0.1 image, tested on the board.
 The shared Radxa common receiver patch does not apply to this vendor base; the
 board patches carry the equivalent changes.
 

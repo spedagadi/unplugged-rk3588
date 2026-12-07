@@ -9,6 +9,11 @@ Read together with [BUILD.md](../BUILD.md) and
 [HANDOFF-2026-12-05-BOARD-PROFILES-1.0.1.md](HANDOFF-2026-12-05-BOARD-PROFILES-1.0.1.md)
 records the ROCK 5 ITX/CM3588 1.0.1 work.
 
+> Post-handoff update (2026-12-07): all three board images have been tested.
+> The current OPi artifact is `unplugged-opi5plus-1.0.1-4gb.img`, SHA-256
+> `2d5978c2b062f37db5378822398e1f6ad2437532eaa490fe946cc24f82985d9a`; the
+> validation wording below is the historical record.
+
 ## Decisions
 
 - **Validation image first.** The OPi image is `CAPS=EXPERIMENTAL`; it is not a
