@@ -28,8 +28,10 @@ inputs, not source-built here.
 
 ## Build
 
-Prerequisites are in the [build index](../BUILD.md#prerequisites). The two
-vendor inputs are passed as paths; the work directory must not exist.
+Shared host/toolchain prerequisites are in
+[PREREQUISITES.md](../PREREQUISITES.md); the board-specific inputs are under
+[Inputs and pins](#inputs-and-pins). The two vendor inputs are passed as
+paths; the work directory must not exist.
 
 ```sh
 export WORK="$HOME/rock5itx-build"

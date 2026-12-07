@@ -11,6 +11,9 @@ boot region, firmware and Mali userspace are pinned binary inputs. A successful
 build does not by itself prove that the image boots or that every feature
 works; test the exact image on the target.
 
+The shared host/package requirements and the per-board input lists are
+separated in [PREREQUISITES.md](PREREQUISITES.md).
+
 ## Supported boards
 
 | Board | SoC | Pipeline | RAM budget | Guide |
@@ -45,7 +48,8 @@ native/
     opi5plus/                 Orange Pi 5 Plus board profile
     cm3588/                   CM3588 patches (its image pipeline is separate)
 sdk/                          SDK pins and versions.env
-scripts/                      shell/renderer/app cross builds
+scripts/                      shell/renderer/app cross builds and host checks
+docs/                         build index, prerequisites, handoffs
 docs/boards/                  one detailed guide per board
 ```
 
@@ -87,14 +91,17 @@ disposable workspace: the scripts mount, replace and clean files inside it.
 
 ## Prerequisites
 
-- x86-64 Ubuntu 24.04 or WSL2 with working loop mounts and passwordless
-  `sudo`, several tens of GiB of free disk space, and network access for the
-  pinned sources and packages unless a verified package cache is supplied.
-- `git`, `make`, an AArch64 cross toolchain, `qemu-aarch64-static`, `meson`,
-  `ninja`, `pkg-config`, `rsync`, `simg2img`, `sgdisk`, `e2fsck`,
-  `device-tree-compiler`, `openssl` and the other tools each script checks.
-- The board inputs, downloaded separately and verified by SHA-256 against
-  `board.conf`: the vendor rootfs archive and the vendor boot image.
+The shared host base, the common package list, the pinned source inputs and
+the per-board input checklists are in [PREREQUISITES.md](PREREQUISITES.md).
+In short:
+
+- x86-64 Ubuntu 24.04 or WSL2 with loop mounts and passwordless `sudo`,
+  40–60 GiB free per clean build, and network access for the pinned sources
+  and packages unless a verified cache is supplied.
+- The common host packages (cross toolchain, image tools, SDK build tools)
+  are listed once in PREREQUISITES.md; run `scripts/check-host-deps.sh`.
+- Board inputs are downloaded separately and verified by SHA-256 against
+  `board.conf`: the vendor rootfs, boot region/files and board firmware.
 
 ## Building a board
 

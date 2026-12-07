@@ -31,12 +31,12 @@ shared stages, pins and current artifact hashes is
 
 ### Build host
 
-- Ubuntu 24.04 on x86-64 or WSL2, with loop mounts and passwordless `sudo`.
-- Several tens of GiB free, plus network access for the pinned sources and
-  packages unless a verified cache is supplied.
-- `git`, `make`, an AArch64 cross toolchain, `qemu-aarch64-static`, `meson`,
-  `ninja`, `pkg-config`, `rsync`, `simg2img`, `sgdisk`, `e2fsck`,
-  `device-tree-compiler`, `openssl` and the tools each stage checks.
+- Ubuntu 24.04 on x86-64 or WSL2, with loop mounts and passwordless `sudo`;
+  allow 40–60 GiB free per clean build and network access for the pinned
+  sources.
+- Shared host packages, pinned source inputs and per-board input checklists
+  are separated in [docs/PREREQUISITES.md](docs/PREREQUISITES.md); run
+  `bash scripts/check-host-deps.sh` before a long build.
 - Use a **new, non-existent** work directory per build. The scripts mount,
   replace and clean files inside it.
 - Release images mask SSH and lock accounts. A ROCK 5 ITX debug image can be

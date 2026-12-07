@@ -32,6 +32,9 @@ it is not wired here).
 
 ## Build
 
+Shared host/toolchain prerequisites are in
+[PREREQUISITES.md](../PREREQUISITES.md); the inputs below are board-specific.
+
 A full source build uses the shared sysroot/SDK stages:
 
 ```sh
