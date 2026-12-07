@@ -20,6 +20,19 @@ Developers can also refer to the [CM3588 image build guide](docs/BUILD.md).
 built-in PNG function. Device connection details are hidden in this public
 image. Scan the QR code on your own TV to open your device's configuration.*
 
+## Boards and builds
+
+This tree builds Unplugged RK3588 images for three boards:
+
+- **FriendlyElec CM3588** — the customer setup guide on this page.
+- **Radxa ROCK 5 ITX** — [build and verification](docs/boards/rock5itx.md).
+- **Orange Pi 5 Plus** — [validation profile](docs/boards/opi5plus.md); not
+  yet release-grade.
+
+Build steps, pinned inputs, current artifact hashes and the update-signing key
+are in [docs/BUILD.md](docs/BUILD.md). Only the CM3588 has the customer setup
+walkthrough below; the other boards are developer/validation targets.
+
 ## CM3588 specifications
 
 ### Video input and playback

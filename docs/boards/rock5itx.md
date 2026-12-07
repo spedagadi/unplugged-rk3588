@@ -71,6 +71,20 @@ It installs the key for root, generates host keys, and enables `ssh.service`
 with password authentication off. Never distribute a debug image; the release
 image masks SSH, ships no host keys and locks the accounts.
 
+### Current 1.0.1 candidate
+
+| Item | Value |
+|---|---|
+| Build output | `image/unplugged-rock5itx-source-7gb.img` |
+| Release artifact | `unplugged-rock5itx-1.0.1-20261205-4gb.img` |
+| SHA-256 | `e5d0e6c799350ba69c333623ea295c0b73029b3f53ab9bd7c805a04ce4960321` |
+| Status | offline-verified; hardware test of the exact artifact pending |
+
+The 1.0.1 image predates the shared
+`native/shell/www/assets/wordmark-brand.png` used by the shell's centred
+transition screen, so that artifact has no transition wordmark. Rebuild from
+the current branch to include it.
+
 ## What the image contains
 
 - Boot region: the first 332 MiB of the pinned Radxa image. The root partition
@@ -148,8 +162,8 @@ watch GPU/decode loads.
   HDR10 as Dolby Vision.
 - MT7612U hardware has not been tested; the Realtek `0bda:c820` adapter has.
 - The ALSA configuration was checked offline, not by long playback.
-- No clean end-to-end rebuild with the final package lock has been verified
-  from an empty workspace. Treat images as build candidates until a boot test
+- The 1.0.1 candidate was built from a clean workspace with the pinned inputs
+  and the final package lock. Treat it as a build candidate until a boot test
   of the exact artifact is recorded.
 
 ## Hardware notes

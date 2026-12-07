@@ -119,7 +119,9 @@ Rootfs: 3.5 GiB used, 4.0 GiB free.
 
 ## Not proven
 
-- **Boot.** The image has not been flashed or booted.
+- **Boot.** User-confirmed on the validation image: the Home and transitions
+  run. The boot-logo/wordmark repatch is in the current artifact; the repatched
+  image itself has not been reflashed for a fresh boot test.
 - **Logo display.** Neither the Unplugged 1280×720 boot logo nor the centred
   transition wordmark has been seen on the panel yet. The vendor boot logo was
   800×480, so the U-Boot size/mode compatibility is unverified until first
