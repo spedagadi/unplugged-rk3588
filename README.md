@@ -12,7 +12,8 @@ No terminal commands are needed for normal setup.
 
 For the full control-by-control walkthrough, see the
 [webpage setup guide](docs/WEBPAGE-SETUP-GUIDE.md).
-Developers can also refer to the [CM3588 image build guide](docs/BUILD.md).
+Developers: see [Building the image](#building-the-image) below and the
+[build index](docs/BUILD.md).
 
 ![Unplugged Home dashboard and movie library captured using the built-in PNG function](docs/images/dashboard.png)
 
@@ -20,18 +21,110 @@ Developers can also refer to the [CM3588 image build guide](docs/BUILD.md).
 built-in PNG function. Device connection details are hidden in this public
 image. Scan the QR code on your own TV to open your device's configuration.*
 
-## Boards and builds
+## Building the image
 
-This tree builds Unplugged RK3588 images for three boards:
+This tree builds Unplugged RK3588 images for three boards: **FriendlyElec
+CM3588** (the customer setup guide below), **Radxa ROCK 5 ITX**, and **Orange
+Pi 5 Plus** (validation, not release-grade). Device owners can skip this
+section. The build index with the shared stages, pins and current artifact
+hashes is [docs/BUILD.md](docs/BUILD.md).
 
-- **FriendlyElec CM3588** — the customer setup guide on this page.
-- **Radxa ROCK 5 ITX** — [build and verification](docs/boards/rock5itx.md).
-- **Orange Pi 5 Plus** — [validation profile](docs/boards/opi5plus.md); not
-  yet release-grade.
+### Build host
 
-Build steps, pinned inputs, current artifact hashes and the update-signing key
-are in [docs/BUILD.md](docs/BUILD.md). Only the CM3588 has the customer setup
-walkthrough below; the other boards are developer/validation targets.
+- Ubuntu 24.04 on x86-64 or WSL2, with loop mounts and passwordless `sudo`.
+- Several tens of GiB free, plus network access for the pinned sources and
+  packages unless a verified cache is supplied.
+- `git`, `make`, an AArch64 cross toolchain, `qemu-aarch64-static`, `meson`,
+  `ninja`, `pkg-config`, `rsync`, `simg2img`, `sgdisk`, `e2fsck`,
+  `device-tree-compiler`, `openssl` and the tools each stage checks.
+- Use a **new, non-existent** work directory per build. The scripts mount,
+  replace and clean files inside it.
+- Release images mask SSH and lock accounts. A ROCK 5 ITX debug image can be
+  built with `SSH_AUTHORIZED_KEY`; never distribute one.
+
+### FriendlyElec CM3588
+
+The CM3588 keeps the FriendlyElec sd-fuse pipeline and does not use the shared
+board stages. The complete input list is in
+[docs/boards/cm3588.md](docs/boards/cm3588.md).
+
+Prepare the FriendlyElec base/boot inputs, the sd-fuse and kernel trees, and
+verified SDK and app tarballs. The 1.0.1 candidate used the validated 1.0.0
+SDK tree with the new renderer and the 1.0.1 shell; a clean SDK rebuild from
+the shared stages is outstanding.
+
+```sh
+export SD_FUSE=/path/to/sd-fuse_rk3588
+export KERNEL_SRC=/path/to/kernel-rockchip
+ENABLE_SSH=0 VERSION=1.0.1 \
+  bash native/cm3588/image/build-image.sh /path/to/sdk.tgz /path/to/app.tgz
+```
+
+The raw image is written under `$SD_FUSE/out`. Keep `ENABLE_SSH=0` for a
+customer image; the build runs its own image/app verification.
+
+### Radxa ROCK 5 ITX
+
+Inputs are the FriendlyElec Noble rootfs and the Radxa rsdk-b3 boot image; the
+URLs and SHA-256 pins are in `native/boards/rock5itx/board.conf`.
+
+```sh
+VENDOR="$HOME/downloads/ubuntu-noble-minimal-arm64-images-20280806.tgz" \
+BOOT_IMAGE="$HOME/downloads/rock-5-itx_bookworm_kde_b3.output.img.xz" \
+JOBS=4 bash native/boards/rock5itx/build-image.sh "$HOME/rock5itx-build"
+```
+
+The pipeline builds the pinned Radxa kernel, the sysroot, the SDK and then the
+image. Output:
+`$HOME/rock5itx-build/image/unplugged-rock5itx-source-7gb.img` plus
+`SHA256SUMS`. The 1.0.1 release artifact is this build renamed; see the
+[board guide](docs/boards/rock5itx.md). The work directory must not exist.
+
+### Orange Pi 5 Plus
+
+Inputs are not in the repository. You need the FriendlyElec Noble rootfs, the
+Orange Pi 5 Plus 1.2.2 vendor image, and `rtw89/rtw8852b_fw.bin`. Extract:
+
+- the **first 30 MiB** of the vendor image as the boot head
+  (`dd if=<vendor>.img of=opi-sd-head.img bs=512 count=61440`);
+- the vendor `/boot` files `uInitrd-6.1.99-rockchip-rk3588`,
+  `initrd.img-6.1.99-rockchip-rk3588`, `boot.scr` and `boot.cmd` into a
+  boot-stage directory;
+- `rtw89/rtw8852b_fw.bin` into a firmware directory.
+
+```sh
+VENDOR="$HOME/downloads/ubuntu-noble-minimal-arm64-images-20280806.tgz" \
+BOOT_HEAD="$HOME/inputs/opi5plus/opi-sd-head.img" \
+BOOT_STAGE="$HOME/inputs/opi5plus/boot" \
+FIRMWARE="$HOME/inputs/opi5plus/firmware" \
+JOBS=8 bash native/boards/opi5plus/build-image.sh "$HOME/opi5plus-build"
+```
+
+Omit `SDK` to build the shared sysroot and SDK from source. The 2026-12-05
+validation image reused the ROCK 5 ITX 1.0.1 SDK and compiled only the OPi
+kernel; the clean from-scratch path has not been exercised end-to-end.
+Output: `image/unplugged-opi5plus-1.0.1-validation-4gb.img` plus
+`SHA256SUMS`. This board is a validation target, not release-grade.
+
+### Verify and flash
+
+- Artifacts are raw `.img` files; do not xz them for flashing.
+- Check the image's SHA-256 against the adjacent `.sha256` or `SHA256SUMS`.
+- Offline gates: the ROCK 5 ITX assembler runs its own checks; the Orange Pi
+  5 Plus profile has `native/boards/opi5plus/verify-image.sh <image>`; the
+  CM3588 build runs its image/app verification.
+- Flash to a separate card, verify the write, and boot the exact image.
+  Filenames and a successful build are not acceptance tests.
+
+### Signed updates
+
+Every image carries `/etc/unplugged/release_pub.pem`, the Ed25519 public key
+used by `unplugged-update.sh`. Its DER SHA-256 is
+`bab8b7b5a9a5046a8386cfbc2b2e1fc05b4337c1a510b037bbc6e5f854c4394a` and is
+shared by CM3588, ROCK 5 ITX and Orange Pi 5 Plus. The private key never
+exists on a board. Sign the channel manifest with the matching release key;
+a different key fails closed. See
+[BUILD.md](docs/BUILD.md#update-signing).
 
 ## CM3588 specifications
 
@@ -88,6 +181,13 @@ walkthrough below; the other boards are developer/validation targets.
 
 ## Contents
 
+- [Building the image](#building-the-image)
+  - [Build host](#build-host)
+  - [FriendlyElec CM3588](#friendlyelec-cm3588)
+  - [Radxa ROCK 5 ITX](#radxa-rock-5-itx)
+  - [Orange Pi 5 Plus](#orange-pi-5-plus)
+  - [Verify and flash](#verify-and-flash)
+  - [Signed updates](#signed-updates)
 - [CM3588 specifications](#cm3588-specifications)
 - [1. What you need](#1-what-you-need)
 - [2. Connect the hardware](#2-connect-the-hardware)
