@@ -114,16 +114,6 @@ from source. Output: `image/unplugged-opi5plus-1.0.1-4gb.img` plus
 - Flash to a separate card, verify the write, and boot the exact image.
   Filenames and a successful build are not acceptance tests.
 
-### Signed updates
-
-Every image carries `/etc/unplugged/release_pub.pem`, the Ed25519 public key
-used by `unplugged-update.sh`. Its DER SHA-256 is
-`bab8b7b5a9a5046a8386cfbc2b2e1fc05b4337c1a510b037bbc6e5f854c4394a` and is
-shared by CM3588, ROCK 5 ITX and Orange Pi 5 Plus. The private key never
-exists on a board. Sign the channel manifest with the matching release key;
-a different key fails closed. See
-[BUILD.md](docs/BUILD.md#update-signing).
-
 ## CM3588 specifications
 
 ### Video input and playback
@@ -185,7 +175,6 @@ a different key fails closed. See
   - [Radxa ROCK 5 ITX](#radxa-rock-5-itx)
   - [Orange Pi 5 Plus](#orange-pi-5-plus)
   - [Verify and flash](#verify-and-flash)
-  - [Signed updates](#signed-updates)
 - [CM3588 specifications](#cm3588-specifications)
 - [1. What you need](#1-what-you-need)
 - [2. Connect the hardware](#2-connect-the-hardware)
